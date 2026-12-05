@@ -18,6 +18,7 @@ import {
 } from '../core/artifact-graph/schema.js';
 import type { SchemaYaml, Artifact } from '../core/artifact-graph/types.js';
 import { resolveConfigFilePath } from '../core/project-config.js';
+import { resolveOpenSpecRelDir } from '../core/project-dir.js';
 import { FileSystemUtils } from '../utils/file-system.js';
 
 /**
@@ -58,12 +59,13 @@ interface ValidationIssue {
  */
 function checkAllLocations(
   name: string,
-  projectRoot: string
+  projectRoot: string,
+  relDir: string
 ): SchemaLocation[] {
   const locations: SchemaLocation[] = [];
 
   // Project location
-  const projectDir = path.join(getProjectSchemasDir(projectRoot), name);
+  const projectDir = path.join(getProjectSchemasDir(projectRoot, relDir), name);
   const projectSchemaPath = path.join(projectDir, 'schema.yaml');
   locations.push({
     source: 'project',
@@ -97,9 +99,10 @@ function checkAllLocations(
  */
 function getSchemaResolution(
   name: string,
-  projectRoot: string
+  projectRoot: string,
+  relDir: string
 ): SchemaResolution | null {
-  const locations = checkAllLocations(name, projectRoot);
+  const locations = checkAllLocations(name, projectRoot, relDir);
   const existingLocations = locations.filter((loc) => loc.exists);
 
   if (existingLocations.length === 0) {
@@ -124,13 +127,14 @@ function getSchemaResolution(
  * Get all schemas with resolution info.
  */
 function getAllSchemasWithResolution(
-  projectRoot: string
+  projectRoot: string,
+  relDir: string
 ): SchemaResolution[] {
-  const schemaNames = listSchemas(projectRoot);
+  const schemaNames = listSchemas(projectRoot, relDir);
   const results: SchemaResolution[] = [];
 
   for (const name of schemaNames) {
-    const resolution = getSchemaResolution(name, projectRoot);
+    const resolution = getSchemaResolution(name, projectRoot, relDir);
     if (resolution) {
       results.push(resolution);
     }
@@ -396,11 +400,12 @@ export const schemaInitFileOperations = {
 
 async function prepareDefaultConfigUpdate(
   projectRoot: string,
-  schemaName: string
+  schemaName: string,
+  relDir: string
 ): Promise<PreparedConfigUpdate> {
   const configPath =
-    resolveConfigFilePath(projectRoot) ??
-    path.join(projectRoot, 'openspec', 'config.yaml');
+    resolveConfigFilePath(projectRoot, relDir) ??
+    path.join(projectRoot, relDir, 'config.yaml');
   FileSystemUtils.assertProjectArtifactPath(projectRoot, configPath);
 
   if (fs.existsSync(configPath)) {
@@ -514,10 +519,11 @@ const DEFAULT_ARTIFACTS: Array<{
 export async function schemaWhichCommand(name?: string, options?: { json?: boolean; all?: boolean }): Promise<void> {
   try {
     const projectRoot = process.cwd();
+    const relDir = resolveOpenSpecRelDir(projectRoot).relDir;
 
     if (options?.all) {
       // List all schemas
-      const schemas = getAllSchemasWithResolution(projectRoot);
+      const schemas = getAllSchemasWithResolution(projectRoot, relDir);
 
       if (options?.json) {
         console.log(JSON.stringify(schemas, null, 2));
@@ -570,10 +576,10 @@ export async function schemaWhichCommand(name?: string, options?: { json?: boole
       return;
     }
 
-    const resolution = getSchemaResolution(name, projectRoot);
+    const resolution = getSchemaResolution(name, projectRoot, relDir);
 
     if (!resolution) {
-      const available = listSchemas(projectRoot);
+      const available = listSchemas(projectRoot, relDir);
       if (options?.json) {
         console.log(JSON.stringify({
           error: `Schema '${name}' not found`,
@@ -610,10 +616,11 @@ export async function schemaWhichCommand(name?: string, options?: { json?: boole
 export async function schemaValidateCommand(name?: string, options?: { json?: boolean; verbose?: boolean }): Promise<void> {
   try {
     const projectRoot = process.cwd();
+    const relDir = resolveOpenSpecRelDir(projectRoot).relDir;
 
     if (!name) {
       // Validate all project schemas
-      const projectSchemasDir = getProjectSchemasDir(projectRoot);
+      const projectSchemasDir = getProjectSchemasDir(projectRoot, relDir);
 
       if (!fs.existsSync(projectSchemasDir)) {
         if (options?.json) {
@@ -691,10 +698,10 @@ export async function schemaValidateCommand(name?: string, options?: { json?: bo
     }
 
     // Validate specific schema
-    const schemaDir = getSchemaDir(name, projectRoot);
+    const schemaDir = getSchemaDir(name, projectRoot, relDir);
 
     if (!schemaDir) {
-      const available = listSchemas(projectRoot);
+      const available = listSchemas(projectRoot, relDir);
       if (options?.json) {
         console.log(JSON.stringify({
           valid: false,
@@ -760,6 +767,7 @@ export async function schemaForkCommand(source: string, name?: string, options?:
 
   try {
     const projectRoot = process.cwd();
+    const relDir = resolveOpenSpecRelDir(projectRoot).relDir;
     const destinationName = name || `${source}-custom`;
 
     // Validate destination name
@@ -778,9 +786,9 @@ export async function schemaForkCommand(source: string, name?: string, options?:
     }
 
     // Find source schema
-    const sourceDir = getSchemaDir(source, projectRoot);
+    const sourceDir = getSchemaDir(source, projectRoot, relDir);
     if (!sourceDir) {
-      const available = listSchemas(projectRoot);
+      const available = listSchemas(projectRoot, relDir);
       if (options?.json) {
         console.log(JSON.stringify({
           forked: false,
@@ -796,7 +804,7 @@ export async function schemaForkCommand(source: string, name?: string, options?:
     }
 
     // Determine source location
-    const sourceResolution = getSchemaResolution(source, projectRoot);
+    const sourceResolution = getSchemaResolution(source, projectRoot, relDir);
     const sourceLocation = sourceResolution?.source || 'package';
 
     // Validate the complete source before a forced fork removes anything.
@@ -813,7 +821,7 @@ export async function schemaForkCommand(source: string, name?: string, options?:
     );
 
     // Check destination
-    const schemasDir = getProjectSchemasDir(projectRoot);
+    const schemasDir = getProjectSchemasDir(projectRoot, relDir);
     const destinationDir = path.join(schemasDir, destinationName);
 
     // Reject a self-fork. Forking a schema onto itself with --force would
@@ -1017,6 +1025,7 @@ export async function schemaInitCommand(
 
   try {
     const projectRoot = process.cwd();
+    const relDir = resolveOpenSpecRelDir(projectRoot).relDir;
 
     // Validate name
     if (!isValidSchemaName(name)) {
@@ -1033,7 +1042,7 @@ export async function schemaInitCommand(
       return;
     }
 
-    const schemaDir = path.join(getProjectSchemasDir(projectRoot), name);
+    const schemaDir = path.join(getProjectSchemasDir(projectRoot, relDir), name);
 
     // Check overwrite permission without mutating the destination
     const schemaExists = fs.existsSync(schemaDir);
@@ -1182,9 +1191,9 @@ export async function schemaInitCommand(
     // makes malformed, non-object, linked, and read-only configs fail before
     // an existing schema can be moved or a new one can appear.
     const preparedConfig = options?.default
-      ? await prepareDefaultConfigUpdate(projectRoot, name)
+      ? await prepareDefaultConfigUpdate(projectRoot, name, relDir)
       : null;
-    const schemasDir = getProjectSchemasDir(projectRoot);
+    const schemasDir = getProjectSchemasDir(projectRoot, relDir);
     FileSystemUtils.assertProjectArtifactPath(projectRoot, schemaDir);
     const authorizedSchemaFingerprint = schemaExists
       ? fingerprintDir(schemaDir)

@@ -2,6 +2,7 @@ import { promises as fs } from 'fs';
 import path from 'path';
 import type { Artifact, SchemaYaml } from '../core/artifact-graph/index.js';
 import { resolveArtifactOutputs, resolveSchema } from '../core/artifact-graph/index.js';
+import { OPENSPEC_DIR_NAME } from '../core/project-dir.js';
 import { resolveSchemaForChange } from './change-metadata.js';
 
 /**
@@ -197,12 +198,13 @@ export type SchemaGlobCache = Map<string, string | undefined>;
 function resolveTrackedTasksGlob(
   changeDir: string,
   projectRoot: string,
-  schemaGlobCache?: SchemaGlobCache
+  schemaGlobCache?: SchemaGlobCache,
+  relDir: string = OPENSPEC_DIR_NAME
 ): string | undefined {
   try {
-    const schemaName = resolveSchemaForChange(changeDir, undefined, projectRoot);
+    const schemaName = resolveSchemaForChange(changeDir, undefined, projectRoot, { relDir });
     if (schemaGlobCache?.has(schemaName)) return schemaGlobCache.get(schemaName);
-    const schema = resolveSchema(schemaName, projectRoot);
+    const schema = resolveSchema(schemaName, projectRoot, relDir);
     const generates = findTrackedTasksArtifact(schema)?.generates;
     schemaGlobCache?.set(schemaName, generates);
     return generates;
@@ -215,9 +217,10 @@ function resolveTrackedTasksGlob(
 export function resolveTaskFilesForChange(
   changeDir: string,
   projectRoot: string,
-  schemaGlobCache?: SchemaGlobCache
+  schemaGlobCache?: SchemaGlobCache,
+  relDir: string = OPENSPEC_DIR_NAME
 ): string[] {
-  const generates = resolveTrackedTasksGlob(changeDir, projectRoot, schemaGlobCache);
+  const generates = resolveTrackedTasksGlob(changeDir, projectRoot, schemaGlobCache, relDir);
   return generates ? resolveArtifactOutputs(changeDir, generates) : [];
 }
 
@@ -266,10 +269,11 @@ export async function getTaskProgressDetailForChange(
   changesDir: string,
   changeName: string,
   projectRoot: string,
-  schemaGlobCache?: SchemaGlobCache
+  schemaGlobCache?: SchemaGlobCache,
+  relDir: string = OPENSPEC_DIR_NAME
 ): Promise<TaskProgressDetail> {
   const changeDir = path.join(changesDir, changeName);
-  const files = resolveTaskFilesForChange(changeDir, projectRoot, schemaGlobCache);
+  const files = resolveTaskFilesForChange(changeDir, projectRoot, schemaGlobCache, relDir);
   const targets = files.length > 0 ? files : [path.join(changeDir, 'tasks.md')];
   const unreadable: string[] = [];
   let total = 0;
@@ -292,12 +296,15 @@ export async function getTaskProgressDetailForChange(
 export async function getTaskProgressForChange(
   changesDir: string,
   changeName: string,
-  projectRoot: string
+  projectRoot: string,
+  relDir: string = OPENSPEC_DIR_NAME
 ): Promise<TaskProgress> {
   const { total, completed } = await getTaskProgressDetailForChange(
     changesDir,
     changeName,
-    projectRoot
+    projectRoot,
+    undefined,
+    relDir
   );
   return { total, completed };
 }

@@ -2,6 +2,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 
 import { FileSystemUtils } from '../utils/file-system.js';
+import { OPENSPEC_DIR_NAME, resolveOpenSpecRelDir } from './project-dir.js';
 
 export type PlanningHomeKind = 'repo';
 
@@ -15,6 +16,12 @@ export interface PlanningHome {
 export interface ResolvePlanningHomeOptions {
   startPath?: string;
   allowImplicitRepoRoot?: boolean;
+  /**
+   * Project-relative OpenSpec directory. Callers holding a resolved root
+   * pass it explicitly; otherwise it is resolved from the start path
+   * (env var, marker at the start path, or the default).
+   */
+  relDir?: string;
 }
 
 const REPO_DEFAULT_SCHEMA = 'spec-driven';
@@ -56,17 +63,20 @@ function findNearestAncestor(startPath: string, predicate: (dirPath: string) => 
   }
 }
 
-export function findRepoPlanningRootSync(startPath = process.cwd()): string | null {
+export function findRepoPlanningRootSync(
+  startPath = process.cwd(),
+  relDir: string = OPENSPEC_DIR_NAME
+): string | null {
   return findNearestAncestor(startPath, (dirPath) =>
-    pathExistsAsDirectory(path.join(dirPath, 'openspec'))
+    pathExistsAsDirectory(path.join(dirPath, ...relDir.split('/')))
   );
 }
 
-function repoPlanningHome(repoRoot: string): PlanningHome {
+function repoPlanningHome(repoRoot: string, relDir: string = OPENSPEC_DIR_NAME): PlanningHome {
   return {
     kind: 'repo',
     root: repoRoot,
-    changesDir: path.join(repoRoot, 'openspec', 'changes'),
+    changesDir: path.join(repoRoot, ...relDir.split('/'), 'changes'),
     defaultSchema: REPO_DEFAULT_SCHEMA,
   };
 }
@@ -76,17 +86,18 @@ export function resolveCurrentPlanningHomeSync(
 ): PlanningHome {
   const startPath = options.startPath ?? process.cwd();
   const searchStart = getSearchStartDirectory(startPath);
-  const repoRoot = findRepoPlanningRootSync(searchStart);
+  const relDir = options.relDir ?? resolveOpenSpecRelDir(searchStart).relDir;
+  const repoRoot = findRepoPlanningRootSync(searchStart, relDir);
 
   if (repoRoot) {
-    return repoPlanningHome(repoRoot);
+    return repoPlanningHome(repoRoot, relDir);
   }
 
   if (options.allowImplicitRepoRoot === false) {
     throw new Error('No OpenSpec planning home found from the current directory.');
   }
 
-  return repoPlanningHome(FileSystemUtils.canonicalizeExistingPath(searchStart));
+  return repoPlanningHome(FileSystemUtils.canonicalizeExistingPath(searchStart), relDir);
 }
 
 export function getChangeDir(planningHome: PlanningHome, changeName: string): string {

@@ -1,4 +1,5 @@
 import { getActiveChangeIds, getSpecIds } from '../../utils/item-discovery.js';
+import { resolveOpenSpecRelDir } from '../../core/project-dir.js';
 
 /**
  * Cache entry for completion data
@@ -32,6 +33,11 @@ export class CompletionProvider {
     this.cacheTTL = cacheTTLMs;
   }
 
+  /** The project's declared OpenSpec directory; completions list what it holds. */
+  private get relDir(): string {
+    return resolveOpenSpecRelDir(this.projectRoot).relDir;
+  }
+
   /**
    * Get all active change IDs for completion
    *
@@ -46,7 +52,7 @@ export class CompletionProvider {
     }
 
     // Fetch fresh data
-    const changeIds = await getActiveChangeIds(this.projectRoot);
+    const changeIds = await getActiveChangeIds(this.projectRoot, this.relDir);
 
     // Update cache
     this.changeCache = {
@@ -71,7 +77,7 @@ export class CompletionProvider {
     }
 
     // Fetch fresh data
-    const specIds = await getSpecIds(this.projectRoot);
+    const specIds = await getSpecIds(this.projectRoot, this.relDir);
 
     // Update cache
     this.specCache = {
@@ -99,7 +105,7 @@ export class CompletionProvider {
     // with) loads only here: completing changes or specs never needs it, and
     // the artifact-graph barrel would also pull in tinyglobby.
     const { listSchemas } = await import('../artifact-graph/resolver.js');
-    const schemaNames = listSchemas(this.projectRoot);
+    const schemaNames = listSchemas(this.projectRoot, this.relDir);
 
     // Update cache
     this.schemaCache = {

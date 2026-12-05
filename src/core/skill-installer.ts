@@ -6,25 +6,39 @@ import os from 'node:os';
 import path from 'node:path';
 import { transformToSharedSkillReferences } from '../utils/command-references.js';
 import { generateSkillFiles, getSkillTemplates, stripVolatileFrontmatter } from './shared/skill-generation.js';
+import { OPENSPEC_DIR_NAME, substituteOpenspecDir } from './project-dir.js';
 
 export type SkillScope = 'global' | 'project';
 
 const allFiles = new Map<string, Map<string, Map<string, string>>>();
-/** Every file of each skill this release installs, by skill and then by path inside the skill's folder. */
-export function expectedSkillFiles(version: string, workflows?: readonly string[]) {
-  if (!workflows && allFiles.has(version)) return allFiles.get(version)!;
+/**
+ * Every file of each skill this release installs, by skill and then by path
+ * inside the skill's folder.
+ *
+ * `relDir` rewrites generated-content path references from the default
+ * `openspec/` prefix to the project's declared directory. The default is the
+ * identity, so released output stays byte-identical; only the default form is
+ * cached (a custom relDir is per-project).
+ */
+export function expectedSkillFiles(version: string, workflows?: readonly string[], relDir: string = OPENSPEC_DIR_NAME) {
+  const cacheable = !workflows && relDir === OPENSPEC_DIR_NAME;
+  if (cacheable && allFiles.has(version)) return allFiles.get(version)!;
+  const transform =
+    relDir === OPENSPEC_DIR_NAME
+      ? transformToSharedSkillReferences
+      : (text: string) => substituteOpenspecDir(transformToSharedSkillReferences(text), relDir);
   const files = new Map(getSkillTemplates(workflows).map(({ template, dirName }) => [
     dirName,
-    new Map([...generateSkillFiles(template, version, transformToSharedSkillReferences)]
+    new Map([...generateSkillFiles(template, version, transform)]
       .map(([file, text]) => [file, stripVolatileFrontmatter(text)])),
   ]));
-  if (!workflows) allFiles.set(version, files);
+  if (cacheable) allFiles.set(version, files);
   return files;
 }
 
 /** Each skill's SKILL.md: what an install is compared with to tell whether it is current. */
-export function expectedSkillContents(version: string, workflows?: readonly string[]) {
-  return new Map([...expectedSkillFiles(version, workflows)].map(([name, files]) => [name, files.get('SKILL.md')!]));
+export function expectedSkillContents(version: string, workflows?: readonly string[], relDir: string = OPENSPEC_DIR_NAME) {
+  return new Map([...expectedSkillFiles(version, workflows, relDir)].map(([name, files]) => [name, files.get('SKILL.md')!]));
 }
 
 /** Vercel writes Eve a copy with only the frontmatter its agent reads. */

@@ -4,6 +4,7 @@ import { isMap, isScalar, isSeq, parseDocument, type Document, type Pair } from 
 import { z } from 'zod';
 
 import { getStoreMetadataPath } from './store/foundation.js';
+import { OPENSPEC_DIR_NAME, openSpecConfigCandidates, openSpecDirPath } from './project-dir.js';
 
 export const OPERATION_IDS = ['apply', 'archive'] as const;
 export type OperationId = (typeof OPERATION_IDS)[number];
@@ -371,8 +372,8 @@ function describeYamlType(value: unknown): string {
  * @param projectRoot - The root directory of the project (where `openspec/` lives)
  * @returns Parsed config or null if file doesn't exist
  */
-export function readProjectConfig(projectRoot: string): ProjectConfig | null {
-  const configPath = resolveConfigFilePath(projectRoot);
+export function readProjectConfig(projectRoot: string, relDir: string = OPENSPEC_DIR_NAME): ProjectConfig | null {
+  const configPath = resolveConfigFilePath(projectRoot, relDir);
   if (configPath === null) {
     return null; // No config is OK
   }
@@ -524,9 +525,10 @@ export function readProjectConfig(projectRoot: string): ProjectConfig | null {
  * `validate` uses this to fail instead and give CI a non-zero exit (#1892).
  */
 export function readConfigParseError(
-  projectRoot: string
+  projectRoot: string,
+  relDir: string = OPENSPEC_DIR_NAME
 ): { kind: 'read' | 'parse'; filePath: string; message: string } | null {
-  const filePath = resolveConfigFilePath(projectRoot);
+  const filePath = resolveConfigFilePath(projectRoot, relDir);
   if (filePath === null) {
     return null;
   }
@@ -546,8 +548,11 @@ export function readConfigParseError(
   }
 }
 
-function configPathForWarnings(projectRoot: string): string {
-  return resolveConfigFilePath(projectRoot) ?? path.join(projectRoot, 'openspec', 'config.yaml');
+function configPathForWarnings(projectRoot: string, relDir: string = OPENSPEC_DIR_NAME): string {
+  return (
+    resolveConfigFilePath(projectRoot, relDir) ??
+    path.join(projectRoot, ...relDir.split('/'), 'config.yaml')
+  );
 }
 
 /**
@@ -674,8 +679,8 @@ export interface StorePointerRead {
  * `readProjectConfig`, a malformed value is REPORTED, not dropped —
  * a dropped pointer would silently flip where work lands.
  */
-export function readStorePointer(projectRoot: string): StorePointerRead {
-  const configPath = resolveConfigFilePath(projectRoot);
+export function readStorePointer(projectRoot: string, relDir: string = OPENSPEC_DIR_NAME): StorePointerRead {
+  const configPath = resolveConfigFilePath(projectRoot, relDir);
   if (configPath === null) {
     return { filePath: null };
   }
@@ -702,13 +707,13 @@ export function readStorePointer(projectRoot: string): StorePointerRead {
 }
 
 /** Shared .yaml/.yml probe used by readProjectConfig and readStorePointer. */
-export function resolveConfigFilePath(projectRoot: string): string | null {
-  const yamlPath = path.join(projectRoot, 'openspec', 'config.yaml');
-  if (existsSync(yamlPath)) {
-    return yamlPath;
+export function resolveConfigFilePath(projectRoot: string, relDir: string = OPENSPEC_DIR_NAME): string | null {
+  for (const candidate of openSpecConfigCandidates(projectRoot, relDir)) {
+    if (existsSync(candidate)) {
+      return candidate;
+    }
   }
-  const ymlPath = path.join(projectRoot, 'openspec', 'config.yml');
-  return existsSync(ymlPath) ? ymlPath : null;
+  return null;
 }
 
 /** Human rendering of a malformed pointer reason, shared by every surface. */
@@ -737,12 +742,15 @@ export interface OpenSpecDirClassification {
  * `changes`, not planning content of the directory above it. Counting it
  * would make $HOME the phantom root the qualifying walk exists to prevent.
  */
-export function classifyOpenSpecDir(projectRoot: string): OpenSpecDirClassification {
-  const openspecDir = path.join(projectRoot, 'openspec');
+export function classifyOpenSpecDir(
+  projectRoot: string,
+  relDir: string = OPENSPEC_DIR_NAME
+): OpenSpecDirClassification {
+  const openspecDir = openSpecDirPath(projectRoot, relDir);
   const hasPlanningShape =
     isPlanningDirectorySync(path.join(openspecDir, 'specs')) ||
     isPlanningDirectorySync(path.join(openspecDir, 'changes'));
-  return { hasPlanningShape, pointer: readStorePointer(projectRoot) };
+  return { hasPlanningShape, pointer: readStorePointer(projectRoot, relDir) };
 }
 
 function isPlanningDirectorySync(candidatePath: string): boolean {

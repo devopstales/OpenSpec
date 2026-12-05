@@ -2,6 +2,7 @@ import { promises as fs } from 'fs';
 import path from 'path';
 import { artifactOutputExists } from '../core/artifact-graph/outputs.js';
 import { resolveSchema } from '../core/artifact-graph/resolver.js';
+import { OPENSPEC_DIR_NAME } from '../core/project-dir.js';
 import { METADATA_FILENAME, resolveSchemaForChange } from './change-metadata.js';
 import { hasAnyFileUnder } from './spec-discovery.js';
 
@@ -74,10 +75,14 @@ async function hasChangeRootMarker(dir: string): Promise<boolean> {
  * delta specs still live under `specs/`, so it is recognised as the change it
  * is. `specs/**\/*.md` is fixed by the delta format itself, not by the schema.
  */
-async function looksLikeChange(dir: string, projectRoot: string): Promise<boolean> {
+async function looksLikeChange(
+  dir: string,
+  projectRoot: string,
+  relDir: string = OPENSPEC_DIR_NAME
+): Promise<boolean> {
   if (await hasChangeRootMarker(dir)) return true;
   if (await hasAnyFileUnder(path.join(dir, DELTA_SPECS_DIR)).catch(() => false)) return true;
-  return hasSchemaOutput(dir, projectRoot);
+  return hasSchemaOutput(dir, projectRoot, relDir);
 }
 
 /**
@@ -87,9 +92,13 @@ async function looksLikeChange(dir: string, projectRoot: string): Promise<boolea
  * delta spec exists, when neither other signal can. A schema that cannot be
  * resolved gives no signal, which leaves the other two in charge.
  */
-function hasSchemaOutput(dir: string, projectRoot: string): boolean {
+function hasSchemaOutput(dir: string, projectRoot: string, relDir: string = OPENSPEC_DIR_NAME): boolean {
   try {
-    const schema = resolveSchema(resolveSchemaForChange(dir, undefined, projectRoot), projectRoot);
+    const schema = resolveSchema(
+      resolveSchemaForChange(dir, undefined, projectRoot, { relDir }),
+      projectRoot,
+      relDir
+    );
     return schema.artifacts.some((artifact) => artifactOutputExists(dir, artifact.generates));
   } catch {
     return false;
@@ -134,17 +143,18 @@ async function collectNested(
   prefix: string,
   depth: number,
   found: string[],
-  projectRoot: string
+  projectRoot: string,
+  relDir: string = OPENSPEC_DIR_NAME
 ): Promise<void> {
   if (depth > MAX_NESTING_DEPTH) return;
   for (const child of await readSubdirectories(dir)) {
     const childPath = path.join(dir, child);
     const id = `${prefix}/${child}`;
-    if (await looksLikeChange(childPath, projectRoot)) {
+    if (await looksLikeChange(childPath, projectRoot, relDir)) {
       found.push(id);
       continue;
     }
-    await collectNested(childPath, id, depth + 1, found, projectRoot);
+    await collectNested(childPath, id, depth + 1, found, projectRoot, relDir);
   }
 }
 
@@ -155,21 +165,32 @@ async function collectNested(
  * Returns undefined for every ordinary change, including a scaffolded one with
  * no artifacts yet: only a *nested* change directory distinguishes the two.
  */
+export interface NestedChangeLookup {
+  /** Explicit project root; derived from `changesDir` when absent. */
+  projectRoot?: string;
+  /** Project-relative OpenSpec directory; defaults to `openspec`. */
+  relDir?: string;
+}
+
 export async function findNestedChangesIn(
   changesDir: string,
-  name: string
+  name: string,
+  lookup: NestedChangeLookup = {}
 ): Promise<NestedChangeFinding | undefined> {
   // `archive` is not a change and never was, so its dated entries must not be
   // read as nested changes and offered up for renaming. `list`, `status` and
   // `validate` already exclude it; `change show` does not.
   if (name === 'archive' || name.startsWith('.')) return undefined;
   const dir = path.join(changesDir, name);
-  // changes/ is always <root>/openspec/changes, for project and store roots.
-  const projectRoot = path.resolve(changesDir, '..', '..');
-  if (await looksLikeChange(dir, projectRoot)) return undefined;
+  const relDir = lookup.relDir ?? OPENSPEC_DIR_NAME;
+  // changes/ is always <root>/<relDir>/changes, for project and store roots.
+  const projectRoot =
+    lookup.projectRoot ??
+    path.resolve(changesDir, ...Array.from({ length: relDir.split('/').length + 1 }, () => '..'));
+  if (await looksLikeChange(dir, projectRoot, relDir)) return undefined;
   if (await hasOwnFile(dir)) return undefined;
   const nested: string[] = [];
-  await collectNested(dir, name, 1, nested, projectRoot);
+  await collectNested(dir, name, 1, nested, projectRoot, relDir);
   if (nested.length === 0) return undefined;
   return { name, nested: nested.sort() };
 }
@@ -180,10 +201,11 @@ export async function findNestedChangesIn(
  */
 export async function findNestedChanges(
   changesDir: string,
-  names: string[]
+  names: string[],
+  lookup: NestedChangeLookup = {}
 ): Promise<NestedChangeFinding[]> {
   const findings = await Promise.all(
-    names.map((name) => findNestedChangesIn(changesDir, name))
+    names.map((name) => findNestedChangesIn(changesDir, name, lookup))
   );
   return findings.filter((finding): finding is NestedChangeFinding => finding !== undefined);
 }
@@ -204,14 +226,17 @@ function flatten(nestedId: string): string {
  * The one explanation every surface prints, so the constraint and the way out
  * read identically wherever a user meets them.
  */
-export function describeNestedChange(finding: NestedChangeFinding): string {
-  const list = finding.nested.map((id) => `openspec/changes/${id}/`).join(', ');
+export function describeNestedChange(
+  finding: NestedChangeFinding,
+  relDir: string = OPENSPEC_DIR_NAME
+): string {
+  const list = finding.nested.map((id) => `${relDir}/changes/${id}/`).join(', ');
   const example = flatten(finding.nested[0]);
   return (
     `"${finding.name}" ${NESTED_CHANGE_ISSUE_MARKER} ${list}. ` +
-    'A change must be a directory directly under openspec/changes/, so those ' +
+    `A change must be a directory directly under ${relDir}/changes/, so those ` +
     'nested directories are invisible to OpenSpec while the folder around them ' +
-    'is reported as a change. Nested paths are supported under openspec/specs/ ' +
+    `is reported as a change. Nested paths are supported under ${relDir}/specs/ ` +
     `only. Rename each nested change to a flat name (for example "${example}").`
   );
 }

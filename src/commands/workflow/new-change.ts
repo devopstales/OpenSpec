@@ -145,7 +145,7 @@ export async function newChangeCommand(name: string | undefined, options: NewCha
 
     // Validate schema if provided
     if (options.schema) {
-      validateSchemaExists(options.schema, projectRoot);
+      validateSchemaExists(options.schema, projectRoot, root.relDir);
     }
 
     // Resolve the schema once (--schema, then config, then the root default)
@@ -153,7 +153,7 @@ export async function newChangeCommand(name: string | undefined, options: NewCha
     // change gets and config warnings print only once. An empty --schema is
     // absent, matching createChange's `if (options.schema)`.
     const resolvedSchema =
-      options.schema || (readProjectConfig(projectRoot)?.schema ?? root.defaultSchema);
+      options.schema || (readProjectConfig(projectRoot, root.relDir)?.schema ?? root.defaultSchema);
     if (spinner) {
       spinner.start(`Creating change '${name}' with schema '${resolvedSchema}'...`);
     }

@@ -4,6 +4,7 @@ import { COMMAND_REGISTRY } from '../core/completions/command-registry.js';
 import { detectShell, SupportedShell } from '../utils/shell-detection.js';
 import { CompletionProvider } from '../core/completions/completion-provider.js';
 import { getArchivedChangeIds } from '../utils/item-discovery.js';
+import { resolveOpenSpecRelDir } from '../core/project-dir.js';
 
 interface GenerateOptions {
   shell?: string;
@@ -292,7 +293,10 @@ export class CompletionCommand {
           break;
         }
         case 'archived-changes': {
-          const archivedIds = await getArchivedChangeIds();
+          const archivedIds = await getArchivedChangeIds(
+            process.cwd(),
+            resolveOpenSpecRelDir(process.cwd()).relDir
+          );
           for (const id of archivedIds) {
             console.log(`${id}\tarchived change`);
           }

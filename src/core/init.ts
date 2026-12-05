@@ -20,7 +20,7 @@ import {
 } from './project-config.js';
 import { findRepoPlanningRootSync } from './planning-home.js';
 import { resolveOpenSpecRoot } from './root-selection.js';
-import { ANCHORED_OPENSPEC_DIRS, ensureDirectoryAnchor } from './openspec-root.js';
+import { ensureDirectoryAnchor } from './openspec-root.js';
 import { getSkillReferenceTransformer, transformToSkillReferences, usesNaturalLanguageSkillReferences } from '../utils/command-references.js';
 import {
   installerAgent,
@@ -32,6 +32,16 @@ import {
   AIToolOption,
   resolveToolIdAlias,
 } from './config.js';
+import {
+  OPENSPEC_DIR_ENV_VAR,
+  OPENSPEC_ROOT_MARKER_FILE,
+  anchoredOpenSpecDirs,
+  markerPath,
+  normalizeOpenSpecRelDir,
+  openSpecDirPath,
+  resolveOpenSpecRelDir,
+  writeOpenSpecRootMarker,
+} from './project-dir.js';
 import { PALETTE } from './styles/palette.js';
 import { isInteractive } from '../utils/interactive.js';
 import { serializeConfig } from './config-prompts.js';
@@ -139,6 +149,12 @@ type InitCommandOptions = {
   copilotCloud?: boolean;
   /** `--scope`: keep the skills for this machine (`global`) or in the project (`project`). */
   scope?: string;
+  /**
+   * `--directory <rel>`: declare the project-relative directory that holds
+   * OpenSpec files (written to the root marker). Undefined keeps whatever the
+   * environment or an existing marker declares, defaulting to `openspec`.
+   */
+  directory?: string;
 };
 
 type ValidatedInitTool = {
@@ -168,6 +184,7 @@ export class InitCommand {
   private readonly animation: boolean;
   private readonly copilotCloudOption?: boolean;
   private readonly scopeOption?: SkillScope;
+  private readonly directoryOption?: string;
   /** True when no flag, environment variable or saved setting chose the scope. */
   private scopeIsDefault = false;
   /** What the tool picker returned, kept so a second step does not ask again. */
@@ -185,12 +202,31 @@ export class InitCommand {
       throw new Error(`Invalid --scope "${options.scope}". Use global or project.`);
     }
     this.scopeOption = options.scope as SkillScope | undefined;
+    this.directoryOption = options.directory;
   }
 
   async execute(targetPath: string): Promise<void> {
     const projectPath = FileSystemUtils.canonicalizeExistingPath(targetPath);
-    const openspecDir = OPENSPEC_DIR_NAME;
-    const openspecPath = path.join(projectPath, openspecDir);
+    const { relDir, source } = this.resolveDeclaredRelDir(projectPath);
+    const openspecPath = openSpecDirPath(projectPath, relDir);
+
+    if (relDir !== OPENSPEC_DIR_NAME) {
+      // A declaration made this run (flag or env var) becomes the committed
+      // marker; a marker that already declared this directory is left as
+      // written, byte for byte.
+      if (source !== 'marker') {
+        writeOpenSpecRootMarker(projectPath, relDir);
+      }
+      console.log(`Declared OpenSpec directory: ${relDir} (${OPENSPEC_ROOT_MARKER_FILE}).`);
+      const legacyDir = path.join(projectPath, OPENSPEC_DIR_NAME);
+      if (fs.existsSync(legacyDir) && fs.statSync(legacyDir).isDirectory()) {
+        console.log(
+          chalk.dim(
+            `Note: an existing openspec/ directory was left in place; move or remove it manually after verifying ${relDir}.`
+          )
+        );
+      }
+    }
 
     // Validation happens silently in the background
     const extendMode = await this.validate(projectPath, openspecPath);
@@ -202,10 +238,10 @@ export class InitCommand {
     // In extend mode the walk finds projectPath itself; otherwise it
     // finds the nearest ancestor root (so pointer-repo subdirectories
     // refuse exactly where a normal command would resolve the pointer).
-    const guardRoot = findRepoPlanningRootSync(projectPath);
+    const guardRoot = findRepoPlanningRootSync(projectPath, relDir);
     let integrationsOnly = false;
     if (guardRoot) {
-      const { hasPlanningShape, pointer } = classifyOpenSpecDir(guardRoot);
+      const { hasPlanningShape, pointer } = classifyOpenSpecDir(guardRoot, relDir);
       if (!hasPlanningShape) {
         if (pointer.malformed) {
           throw new Error(
@@ -245,7 +281,7 @@ export class InitCommand {
     const canPrompt = this.canPromptInteractively();
     if ((await this.resolveSkillScope(projectPath, detectedTools)) === 'global') {
       const done = await this.setUpWithGlobalSkills(projectPath, openspecPath, {
-        extendMode, integrationsOnly, toolStates: getToolStates(projectPath), detectedTools,
+        extendMode, integrationsOnly, toolStates: getToolStates(projectPath), detectedTools, relDir,
       });
       if (done) {
         rememberProject(projectPath);
@@ -292,7 +328,7 @@ export class InitCommand {
     // Pointer repos only receive integrations. Their planning structure and
     // config stay in the declared store.
     if (!integrationsOnly) {
-      await this.createDirectoryStructure(openspecPath, extendMode);
+      await this.createDirectoryStructure(projectPath, openspecPath, extendMode, relDir);
     }
 
     // Generate skills and commands for each tool
@@ -312,7 +348,7 @@ export class InitCommand {
     // declares its store, so preserve it byte-for-byte.
     const configStatus = integrationsOnly
       ? 'exists' as const
-      : await this.createConfig(openspecPath, extendMode);
+      : await this.createConfig(projectPath, openspecPath, extendMode, relDir);
 
     // Persist an explicit Copilot cloud decision so `openspec update` (which
     // never prompts) honors it. Best-effort: a config-write failure must not
@@ -358,7 +394,7 @@ export class InitCommand {
       present: copilotPresent,
       collisions: copilotCollisions,
       removed: copilotRemoved,
-    });
+    }, undefined, relDir);
     if (results.failedTools.length > 0) {
       throw new Error(
         `OpenSpec setup failed for: ${results.failedTools.map((tool) => tool.name).join(', ')}`
@@ -407,6 +443,7 @@ export class InitCommand {
       integrationsOnly: boolean;
       toolStates: Map<string, ToolSkillStatus>;
       detectedTools: AIToolOption[];
+      relDir: string;
     }
   ): Promise<boolean> {
     if (this.copilotCloudOption === true) {
@@ -506,8 +543,8 @@ export class InitCommand {
           'answers Yes to set up their tools, or runs openspec init --tools <ids> in a script.'
       );
     }
-    if (!context.integrationsOnly) await this.createDirectoryStructure(openspecPath, context.extendMode);
-    const configStatus = context.integrationsOnly ? 'exists' : await this.createConfig(openspecPath, context.extendMode);
+    if (!context.integrationsOnly) await this.createDirectoryStructure(projectPath, openspecPath, context.extendMode, context.relDir);
+    const configStatus = context.integrationsOnly ? 'exists' : await this.createConfig(projectPath, openspecPath, context.extendMode, context.relDir);
     this.displaySuccessMessage(
       projectPath,
       supported,
@@ -521,7 +558,8 @@ export class InitCommand {
       },
       configStatus,
       { write: false, skippedUndecided: false, present: [], collisions: [], removed: 0 },
-      globalSkills
+      globalSkills,
+      context.relDir
     );
     return true;
   }
@@ -563,6 +601,40 @@ export class InitCommand {
     // The skills are gone from the repo, so a saved "keep them here" no longer holds.
     await forgetProjectSkills(projectPath).catch(() => {});
     console.log(chalk.dim("Removed this project's own OpenSpec skills"));
+  }
+
+  /**
+   * Resolve the project's OpenSpec directory for this run, first match wins:
+   * `--directory`, then the `OPENSPEC_DIR` environment variable, then an
+   * existing root marker, then `openspec`. A configured value that fails to
+   * parse or normalize stops init instead of silently reverting; the error
+   * names the source (flag, env var, or marker file).
+   */
+  private resolveDeclaredRelDir(
+    projectPath: string
+  ): { relDir: string; source: 'flag' | 'env' | 'marker' | 'default' } {
+    if (this.directoryOption !== undefined) {
+      const normalized = normalizeOpenSpecRelDir(this.directoryOption);
+      if (!normalized.ok) {
+        throw new Error(
+          `--directory '${this.directoryOption}': ${normalized.reason}. ` +
+            'Use a project-relative path (e.g. ai/openspec).'
+        );
+      }
+      return { relDir: normalized.value, source: 'flag' };
+    }
+    const resolution = resolveOpenSpecRelDir(projectPath);
+    if (resolution.problem) {
+      const where =
+        resolution.source === 'env'
+          ? `The ${OPENSPEC_DIR_ENV_VAR} environment variable`
+          : `The directory declared in ${markerPath(projectPath)}`;
+      throw new Error(
+        `${where} is invalid (${resolution.problem.message}). ` +
+          'Use a project-relative path (e.g. ai/openspec), or fix the declaration.'
+      );
+    }
+    return { relDir: resolution.relDir, source: resolution.source };
   }
 
   private async validate(
@@ -1043,7 +1115,12 @@ export class InitCommand {
   // DIRECTORY STRUCTURE
   // ═══════════════════════════════════════════════════════════
 
-  private async createDirectoryStructure(openspecPath: string, extendMode: boolean): Promise<void> {
+  private async createDirectoryStructure(
+    projectRoot: string,
+    openspecPath: string,
+    extendMode: boolean,
+    relDir: string
+  ): Promise<void> {
     const directories = [
       openspecPath,
       path.join(openspecPath, 'specs'),
@@ -1054,21 +1131,21 @@ export class InitCommand {
     if (extendMode) {
       // In extend mode, just ensure directories exist without spinner
       for (const dir of directories) {
-        FileSystemUtils.assertProjectArtifactPath(path.dirname(openspecPath), dir);
+        FileSystemUtils.assertProjectArtifactPath(projectRoot, dir);
         await FileSystemUtils.createDirectory(dir);
       }
-      await this.writeGitkeepFiles(openspecPath);
+      await this.writeGitkeepFiles(projectRoot, relDir);
       return;
     }
 
     const spinner = this.startSpinner('Creating OpenSpec structure...');
 
     for (const dir of directories) {
-      FileSystemUtils.assertProjectArtifactPath(path.dirname(openspecPath), dir);
+      FileSystemUtils.assertProjectArtifactPath(projectRoot, dir);
       await FileSystemUtils.createDirectory(dir);
     }
 
-    await this.writeGitkeepFiles(openspecPath);
+    await this.writeGitkeepFiles(projectRoot, relDir);
 
     spinner.stopAndPersist({
       symbol: PALETTE.white('▌'),
@@ -1076,9 +1153,9 @@ export class InitCommand {
     });
   }
 
-  private async writeGitkeepFiles(openspecPath: string): Promise<void> {
-    for (const relativeDir of ANCHORED_OPENSPEC_DIRS) {
-      await ensureDirectoryAnchor(path.dirname(openspecPath), relativeDir);
+  private async writeGitkeepFiles(projectRoot: string, relDir: string): Promise<void> {
+    for (const relativeDir of anchoredOpenSpecDirs(relDir)) {
+      await ensureDirectoryAnchor(projectRoot, relativeDir);
     }
   }
 
@@ -1294,7 +1371,7 @@ export class InitCommand {
       return;
     }
 
-    const existingContext = readProjectConfig(projectPath)?.context;
+    const existingContext = readProjectConfig(projectPath, resolveOpenSpecRelDir(projectPath).relDir)?.context;
     if (existingContext?.includes(languageContext)) return;
 
     throw new Error(
@@ -1303,7 +1380,12 @@ export class InitCommand {
     );
   }
 
-  private async createConfig(openspecPath: string, extendMode: boolean): Promise<'created' | 'exists' | 'skipped'> {
+  private async createConfig(
+    projectRoot: string,
+    openspecPath: string,
+    extendMode: boolean,
+    relDir: string
+  ): Promise<'created' | 'exists' | 'skipped'> {
     const configPath = path.join(openspecPath, 'config.yaml');
     const configYmlPath = path.join(openspecPath, 'config.yml');
     const configYamlExists = fs.existsSync(configPath);
@@ -1319,13 +1401,13 @@ export class InitCommand {
         schema: DEFAULT_SCHEMA,
         context: this.languageContext(),
       });
-      FileSystemUtils.assertProjectArtifactPath(path.dirname(openspecPath), configPath);
+      FileSystemUtils.assertProjectArtifactPath(projectRoot, configPath);
       await FileSystemUtils.writeFile(configPath, yamlContent);
       return 'created';
     } catch (error) {
       if (this.language) {
         const reason = error instanceof Error ? `: ${error.message}` : '';
-        throw new Error(`Failed to create openspec/config.yaml for --language${reason}`);
+        throw new Error(`Failed to create ${relDir}/config.yaml for --language${reason}`);
       }
       return 'skipped';
     }
@@ -1354,7 +1436,8 @@ export class InitCommand {
       collisions: string[];
       removed: number;
     },
-    globalSkills?: { count: number }
+    globalSkills?: { count: number },
+    relDir: string = OPENSPEC_DIR_NAME
   ): void {
     console.log();
     console.log(
@@ -1444,13 +1527,14 @@ export class InitCommand {
 
     // Config status
     if (configStatus === 'created') {
-      console.log(`Config: openspec/config.yaml (schema: ${DEFAULT_SCHEMA})`);
+      console.log(`Config: ${relDir}/config.yaml (schema: ${DEFAULT_SCHEMA})`);
     } else if (configStatus === 'exists') {
       // Show actual filename (config.yaml or config.yml)
-      const configYaml = path.join(projectPath, OPENSPEC_DIR_NAME, 'config.yaml');
-      const configYml = path.join(projectPath, OPENSPEC_DIR_NAME, 'config.yml');
+      const configDir = openSpecDirPath(projectPath, relDir);
+      const configYaml = path.join(configDir, 'config.yaml');
+      const configYml = path.join(configDir, 'config.yml');
       const configName = fs.existsSync(configYaml) ? 'config.yaml' : fs.existsSync(configYml) ? 'config.yml' : 'config.yaml';
-      console.log(`Config: openspec/${configName} (exists)`);
+      console.log(`Config: ${relDir}/${configName} (exists)`);
     } else {
       console.log(chalk.dim(`Config: skipped (non-interactive mode)`));
     }

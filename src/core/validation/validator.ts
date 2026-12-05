@@ -48,6 +48,7 @@ import { findTaskNumberingIssues } from './task-numbering.js';
 import { findMissingTaskCheckboxIssues } from './task-checkboxes.js';
 import { findPurposePlaceholderIssue } from './purpose-placeholder.js';
 import { getPackageSchemasDir, getSchemaDir } from '../artifact-graph/index.js';
+import { OPENSPEC_DIR_NAME } from '../project-dir.js';
 
 export class Validator {
   private strictMode: boolean;
@@ -174,9 +175,13 @@ export class Validator {
    */
   async validateChangeDeltaSpecs(
     changeDir: string,
-    options: { mainSpecsDir?: string; projectRoot?: string } = {}
+    options: { mainSpecsDir?: string; projectRoot?: string; relDir?: string } = {}
   ): Promise<ValidationReport> {
     const issues: ValidationIssue[] = [];
+    // Root-aware callers pass the resolved root's relDir so a store root's
+    // fixed layout is never re-resolved from the environment; task linting
+    // only runs when a projectRoot is given.
+    const relDir = options.relDir ?? OPENSPEC_DIR_NAME;
     const specsDir = path.join(changeDir, 'specs');
     let totalDeltas = 0;
     let hasRootLevelSpec = false;
@@ -571,7 +576,7 @@ export class Validator {
     }
 
     if (options.projectRoot) {
-      issues.push(...await this.collectTaskFileIssues(changeDir, options.projectRoot));
+      issues.push(...await this.collectTaskFileIssues(changeDir, options.projectRoot, relDir));
     }
 
     return this.createReport(issues);
@@ -593,11 +598,12 @@ export class Validator {
    */
   private async collectTaskFileIssues(
     changeDir: string,
-    projectRoot: string
+    projectRoot: string,
+    relDir: string
   ): Promise<ValidationIssue[]> {
     let trackedFiles: string[];
     try {
-      trackedFiles = resolveTaskFilesForChange(changeDir, projectRoot);
+      trackedFiles = resolveTaskFilesForChange(changeDir, projectRoot, undefined, relDir);
     } catch {
       return [];
     }
@@ -619,7 +625,7 @@ export class Validator {
     if (trackedFiles.length > 0 && unreadable === 0) {
       issues.push(...findMissingTaskCheckboxIssues(documents).map(toWarning));
     }
-    if (this.usesBuiltInSpecDrivenSchema(changeDir, projectRoot)) {
+    if (this.usesBuiltInSpecDrivenSchema(changeDir, projectRoot, relDir)) {
       issues.push(...findTaskNumberingIssues(documents).map(toWarning));
     }
     return issues;
@@ -685,14 +691,14 @@ export class Validator {
    * project schema that merely reuses the name is not it, so checks written
    * against the built-in template never fire on someone else's task format.
    */
-  private usesBuiltInSpecDrivenSchema(changeDir: string, projectRoot: string): boolean {
+  private usesBuiltInSpecDrivenSchema(changeDir: string, projectRoot: string, relDir: string): boolean {
     try {
-      const schemaName = resolveSchemaForChange(changeDir, undefined, projectRoot).replace(
+      const schemaName = resolveSchemaForChange(changeDir, undefined, projectRoot, { relDir }).replace(
         /\.ya?ml$/,
         ''
       );
       if (schemaName !== 'spec-driven') return false;
-      const schemaDir = getSchemaDir(schemaName, projectRoot);
+      const schemaDir = getSchemaDir(schemaName, projectRoot, relDir);
       if (schemaDir === null) return false;
       const builtInSchemaDir = path.join(getPackageSchemasDir(), 'spec-driven');
       return (

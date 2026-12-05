@@ -15,6 +15,7 @@ import {
   resolveConfigFilePath,
 } from '../core/project-config.js';
 import { findRepoPlanningRootSync } from '../core/planning-home.js';
+import { resolveOpenSpecRelDir } from '../core/project-dir.js';
 import { gatherRelationshipData } from './shared-gather.js';
 import {
   inspectRelationships,
@@ -74,7 +75,7 @@ async function gatherHealth(
   // pointer value, which the resolver is silent about on planning-shaped
   // roots.
   if (root.source === 'nearest') {
-    const { hasPlanningShape, pointer } = classifyOpenSpecDir(root.path);
+    const { hasPlanningShape, pointer } = classifyOpenSpecDir(root.path, root.relDir);
     if (hasPlanningShape && pointer.filePath) {
       if (pointer.value !== undefined) {
         input.bothShapesPointer = { value: pointer.value, filePath: pointer.filePath };
@@ -87,15 +88,16 @@ async function gatherHealth(
   // The 3.4-recorded inert-pointer wrong turn: the resolved root is the
   // STORE; re-walk to the pointer directory and read ITS config.
   if (root.source === 'declared') {
-    const pointerRoot = findRepoPlanningRootSync(process.cwd());
+    const pointerRelDir = resolveOpenSpecRelDir(process.cwd()).relDir;
+    const pointerRoot = findRepoPlanningRootSync(process.cwd(), pointerRelDir);
     if (pointerRoot) {
-      const pointerConfig = readProjectConfig(pointerRoot);
+      const pointerConfig = readProjectConfig(pointerRoot, pointerRelDir);
       const fields: string[] = [];
       if (pointerConfig?.references?.length) fields.push('references');
       if (fields.length > 0) {
         const filePath =
-          resolveConfigFilePath(pointerRoot) ??
-          path.join(pointerRoot, 'openspec', 'config.yaml');
+          resolveConfigFilePath(pointerRoot, pointerRelDir) ??
+          path.join(pointerRoot, pointerRelDir, 'config.yaml');
         input.inertPointerDeclarations = { filePath, fields };
       }
     }

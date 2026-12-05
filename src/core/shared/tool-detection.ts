@@ -24,6 +24,7 @@ import {
 import { DISK_VIEW, type FileView } from '../file-view.js';
 import { classifySkillLinkSpot, isCheckedOutLink } from './skill-links.js';
 import { normalizeGeneratedContent } from './generated-fingerprint.js';
+import { resolveOpenSpecRelDir } from '../project-dir.js';
 import { expectedSkillContents, projectSkillText } from '../skill-installer.js';
 import { FileSystemUtils } from '../../utils/file-system.js';
 
@@ -280,10 +281,12 @@ export function extractGeneratedByVersion(
  * Whether a skill file is the published text of this version's skill: what a
  * project's `.agents/skills` holds, with no version stamp to read.
  */
-function isPublishedSkillText(skillName: string, skillFile: string, version: string, view: FileView, toolId: string): boolean {
+function isPublishedSkillText(skillName: string, skillFile: string, version: string, view: FileView, toolId: string, relDir: string): boolean {
   try {
     const text = normalizeGeneratedContent(view.read(skillFile));
-    const source = expectedSkillContents(version).get(skillName);
+    // The expected text carries the project's declared directory, matching
+    // what this release writes there; the default is byte-identical to before.
+    const source = expectedSkillContents(version, undefined, relDir).get(skillName);
     return source !== undefined && projectSkillText(toolId, source) === text;
   } catch {
     return false;
@@ -305,6 +308,7 @@ export function getToolVersionStatus(
   }
 ): ToolVersionStatus {
   const view = options?.view ?? DISK_VIEW;
+  const relDir = resolveOpenSpecRelDir(projectRoot).relDir;
   const tool = AI_TOOLS.find((t) => t.value === toolId);
   if (!tool || !toolSupportsSkills(tool)) {
     return {
@@ -329,7 +333,7 @@ export function getToolVersionStatus(
         const target = skillsDir === ownDir ? toolId : 'openspec';
         generatedByVersion =
           extractGeneratedByVersion(skillFile, view) ??
-          (usesSharedSkills(tool) && isPublishedSkillText(skillName, skillFile, currentVersion, view, target)
+          (usesSharedSkills(tool) && isPublishedSkillText(skillName, skillFile, currentVersion, view, target, relDir)
             ? currentVersion
             : null);
         foundSkill = true;

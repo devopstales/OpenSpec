@@ -38,6 +38,14 @@ import { gitOriginUrl, repoNameFromGitUrl } from './store/git.js';
 import { toKebabCase, isKebabId } from './id.js';
 import { inspectOpenSpecRoot } from './openspec-root.js';
 import { findRepoPlanningRootSync, type PlanningHome } from './planning-home.js';
+import {
+  OPENSPEC_DIR_ENV_VAR,
+  OPENSPEC_DIR_NAME,
+  OPENSPEC_ROOT_MARKER_FILE,
+  markerPath,
+  openSpecDirPath,
+  resolveOpenSpecRelDir,
+} from './project-dir.js';
 import { classifyOpenSpecDir, storePointerProblem } from './project-config.js';
 import { getGlobalConfig } from './global-config.js';
 import { FileSystemUtils } from '../utils/file-system.js';
@@ -62,6 +70,12 @@ export interface ResolveOpenSpecRootOptions extends StoreSelectorOptions {
 
 export interface ResolvedOpenSpecRoot {
   path: string;
+  /**
+   * Project-relative OpenSpec directory inside {@link path} (usually
+   * `openspec`; stores always use the fixed default). Every join of a
+   * root-relative planning path goes through this.
+   */
+  relDir: string;
   changesDir: string;
   specsDir: string;
   archiveDir: string;
@@ -119,13 +133,16 @@ function doctorFix(id: string): string {
 function makeRoot(
   rootPath: string,
   source: OpenSpecRootSource,
-  storeId?: string
+  storeId?: string,
+  relDir: string = OPENSPEC_DIR_NAME
 ): ResolvedOpenSpecRoot {
+  const openspecDir = openSpecDirPath(rootPath, relDir);
   return {
     path: rootPath,
-    changesDir: path.join(rootPath, 'openspec', 'changes'),
-    specsDir: path.join(rootPath, 'openspec', 'specs'),
-    archiveDir: path.join(rootPath, 'openspec', 'changes', 'archive'),
+    relDir,
+    changesDir: path.join(openspecDir, 'changes'),
+    specsDir: path.join(openspecDir, 'specs'),
+    archiveDir: path.join(openspecDir, 'changes', 'archive'),
     defaultSchema: 'spec-driven',
     source,
     ...(storeId ? { storeId } : {}),
@@ -270,23 +287,16 @@ export async function inspectRegisteredStore(
 }
 
 /**
- * Classifies the nearest `openspec/` directory (slice 3.2): a planning
- * shape (specs/ or changes/ directories) is a real root and wins —
- * fallback never override. A config-only directory with a `store:`
- * pointer resolves the declared store; without one, it stays a root
- * (today's behavior for freshly initialized minimal roots).
- */
-/**
- * The nearest-root walk, qualified: an `openspec/` DIRECTORY alone is
+ * The nearest-root walk, qualified: an OpenSpec directory alone is
  * not a root — it must carry a planning shape or a config file.
  * Without this, the recommended `~/openspec/<id>` store layout would
  * make $HOME a phantom root that captures every command under the
  * home tree.
  */
-function findQualifyingRootSync(startPath: string): string | null {
-  let candidate = findRepoPlanningRootSync(startPath);
+function findQualifyingRootFrom(startPath: string, relDir: string): string | null {
+  let candidate = findRepoPlanningRootSync(startPath, relDir);
   while (candidate) {
-    const { hasPlanningShape, pointer } = classifyOpenSpecDir(candidate);
+    const { hasPlanningShape, pointer } = classifyOpenSpecDir(candidate, relDir);
     if (hasPlanningShape || pointer.filePath) {
       return candidate;
     }
@@ -294,16 +304,117 @@ function findQualifyingRootSync(startPath: string): string | null {
     if (parent === candidate) {
       return null;
     }
-    candidate = findRepoPlanningRootSync(parent);
+    candidate = findRepoPlanningRootSync(parent, relDir);
   }
   return null;
 }
 
+/** The nearest ancestor carrying the root-level marker file, if any. */
+function findNearestAncestorWithMarker(startPath: string): string | null {
+  let currentDir = canonicalDirectory(startPath);
+  while (true) {
+    if (fs.existsSync(path.join(currentDir, OPENSPEC_ROOT_MARKER_FILE))) {
+      return currentDir;
+    }
+    const parentDir = path.dirname(currentDir);
+    if (parentDir === currentDir) {
+      return null;
+    }
+    currentDir = parentDir;
+  }
+}
+
+/**
+ * Local (non-store) root resolution in three phases:
+ *
+ * 1. **Env** — `OPENSPEC_DIR` is an override, not a preference: an invalid
+ *    value is reported, and a valid one that matches no project directory
+ *    falls through (`env_not_found`) instead of erroring, because the var
+ *    is machine/shell-global and unrelated projects must keep working.
+ * 2. **Marker** — only when the env var is unset: the nearest ancestor
+ *    carrying `openspec.config.yaml` declares the directory for the whole
+ *    tree above it.
+ * 3. **Default** — today's walk for a qualifying `openspec/` directory.
+ */
+export type LocalRootResolution =
+  | { kind: 'found'; rootPath: string; relDir: string; source: 'env' | 'marker' | 'default' }
+  | { kind: 'env_not_found'; relDir: string }
+  | { kind: 'declaration_missing_dir'; rootPath: string; relDir: string }
+  | { kind: 'invalid_env'; message: string }
+  | { kind: 'invalid_declaration'; filePath: string; message: string }
+  | { kind: 'none' };
+
+export function resolveLocalRootSync(startPath: string): LocalRootResolution {
+  // Phase 1: env override.
+  const envResolution = resolveOpenSpecRelDir(startPath);
+  if (envResolution.source === 'env') {
+    if (envResolution.problem) {
+      return { kind: 'invalid_env', message: envResolution.problem.message };
+    }
+    const envRoot = findQualifyingRootFrom(startPath, envResolution.relDir);
+    if (envRoot) {
+      return {
+        kind: 'found',
+        rootPath: envRoot,
+        relDir: envResolution.relDir,
+        source: 'env',
+      };
+    }
+    return { kind: 'env_not_found', relDir: envResolution.relDir };
+  }
+
+  // Phase 2: root-level marker declaration.
+  const markerRoot = findNearestAncestorWithMarker(startPath);
+  if (markerRoot) {
+    // X-local read: env is unset in this phase, so this reads the marker.
+    const markerResolution = resolveOpenSpecRelDir(markerRoot);
+    if (markerResolution.problem) {
+      return {
+        kind: 'invalid_declaration',
+        filePath: markerPath(markerRoot),
+        message: markerResolution.problem.message,
+      };
+    }
+    const { hasPlanningShape, pointer } = classifyOpenSpecDir(
+      markerRoot,
+      markerResolution.relDir
+    );
+    if (hasPlanningShape || pointer.filePath) {
+      return {
+        kind: 'found',
+        rootPath: markerRoot,
+        relDir: markerResolution.relDir,
+        source: 'marker',
+      };
+    }
+    return {
+      kind: 'declaration_missing_dir',
+      rootPath: markerRoot,
+      relDir: markerResolution.relDir,
+    };
+  }
+
+  // Phase 3: the default `openspec/` walk.
+  const defaultRoot = findQualifyingRootFrom(startPath, OPENSPEC_DIR_NAME);
+  if (defaultRoot) {
+    return { kind: 'found', rootPath: defaultRoot, relDir: OPENSPEC_DIR_NAME, source: 'default' };
+  }
+  return { kind: 'none' };
+}
+
+/**
+ * Classifies the nearest OpenSpec directory (slice 3.2): a planning
+ * shape (specs/ or changes/ directories) is a real root and wins —
+ * fallback never override. A config-only directory with a `store:`
+ * pointer resolves the declared store; without one, it stays a root
+ * (today's behavior for freshly initialized minimal roots).
+ */
 async function resolveNearestOrDeclaredRoot(
   nearestRoot: string,
-  globalDataDir?: string
+  globalDataDir?: string,
+  relDir: string = OPENSPEC_DIR_NAME
 ): Promise<ResolvedOpenSpecRoot> {
-  const { hasPlanningShape, pointer } = classifyOpenSpecDir(nearestRoot);
+  const { hasPlanningShape, pointer } = classifyOpenSpecDir(nearestRoot, relDir);
 
   if (hasPlanningShape) {
     if (pointer.value !== undefined) {
@@ -311,7 +422,7 @@ async function resolveNearestOrDeclaredRoot(
         `Warning: ${pointer.filePath} declares store '${pointer.value}', but this directory is a real OpenSpec root; the declaration is ignored.`
       );
     }
-    return makeRoot(nearestRoot, 'nearest');
+    return makeRoot(nearestRoot, 'nearest', undefined, relDir);
   }
 
   if (pointer.malformed) {
@@ -330,7 +441,7 @@ async function resolveNearestOrDeclaredRoot(
   }
 
   if (pointer.value === undefined) {
-    return makeRoot(nearestRoot, 'nearest');
+    return makeRoot(nearestRoot, 'nearest', undefined, relDir);
   }
 
   try {
@@ -440,9 +551,33 @@ export async function resolveOpenSpecRoot(
   }
 
   const startPath = options.startPath ?? process.cwd();
-  const nearestRoot = findQualifyingRootSync(startPath);
-  if (nearestRoot) {
-    return resolveNearestOrDeclaredRoot(nearestRoot, options.globalDataDir);
+  const local = resolveLocalRootSync(startPath);
+  if (local.kind === 'found') {
+    return resolveNearestOrDeclaredRoot(local.rootPath, options.globalDataDir, local.relDir);
+  }
+  // A broken declaration is an error, never a silent fallback: the env var
+  // wins even when invalid, and a marker that cannot be honored must not
+  // quietly hand out a different root. `env_not_found` and
+  // `declaration_missing_dir` fall through instead (see resolveLocalRootSync).
+  if (local.kind === 'invalid_env') {
+    throw new RootSelectionError(
+      `Invalid ${OPENSPEC_DIR_ENV_VAR} value: ${local.message}.`,
+      'invalid_openspec_dir_env',
+      {
+        target: OPENSPEC_DIR_ENV_VAR,
+        fix: `Set ${OPENSPEC_DIR_ENV_VAR} to a project-relative path (for example "ai/openspec"), or unset it.`,
+      }
+    );
+  }
+  if (local.kind === 'invalid_declaration') {
+    throw new RootSelectionError(
+      `Invalid OpenSpec directory declaration in ${local.filePath}: ${local.message}.`,
+      'invalid_openspec_dir_declaration',
+      {
+        target: OPENSPEC_ROOT_MARKER_FILE,
+        fix: `Fix the "directory" key in ${local.filePath} to a project-relative path (for example "ai/openspec"), or remove the file.`,
+      }
+    );
   }
 
   // Machine-level fallback: a global defaultStore is consulted only after
@@ -497,7 +632,12 @@ export async function resolveOpenSpecRoot(
     );
   }
 
-  return makeRoot(canonicalDirectory(startPath), 'implicit');
+  return makeRoot(
+    canonicalDirectory(startPath),
+    'implicit',
+    undefined,
+    resolveOpenSpecRelDir(startPath).relDir
+  );
 }
 
 // -----------------------------------------------------------------------------
@@ -538,15 +678,15 @@ export function findDeclaringProjectRoot(
   storeId: string,
   startPath: string = process.cwd()
 ): string | null {
-  const nearestRoot = findQualifyingRootSync(startPath);
-  if (!nearestRoot) {
+  const local = resolveLocalRootSync(startPath);
+  if (local.kind !== 'found') {
     return null;
   }
-  const { hasPlanningShape, pointer } = classifyOpenSpecDir(nearestRoot);
+  const { hasPlanningShape, pointer } = classifyOpenSpecDir(local.rootPath, local.relDir);
   if (hasPlanningShape || pointer.value !== storeId) {
     return null;
   }
-  return nearestRoot;
+  return local.rootPath;
 }
 
 /**

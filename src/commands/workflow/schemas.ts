@@ -31,7 +31,7 @@ export async function schemasCommand(options: SchemasOptions): Promise<void> {
     return;
   }
 
-  const schemas = listSchemasWithInfo(root.path);
+  const schemas = listSchemasWithInfo(root.path, root.relDir);
 
   if (options.json) {
     console.log(JSON.stringify(schemas, null, 2));

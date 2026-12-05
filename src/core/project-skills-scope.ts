@@ -8,12 +8,13 @@
 import { Document, isMap, parseDocument } from 'yaml';
 import { FileSystemUtils } from '../utils/file-system.js';
 import { readProjectConfig, resolveConfigFilePath } from './project-config.js';
+import { resolveOpenSpecRelDir } from './project-dir.js';
 
 const KEY = 'skillsScope';
 
 /** Whether the project recorded that its skills stay in the repository. */
 export function keepsProjectSkills(projectPath: string): boolean {
-  return readProjectConfig(projectPath)?.skillsScope === 'project';
+  return readProjectConfig(projectPath, resolveOpenSpecRelDir(projectPath).relDir)?.skillsScope === 'project';
 }
 
 /**
@@ -23,9 +24,10 @@ export function keepsProjectSkills(projectPath: string): boolean {
  * isn't a map): the choice is then not saved and update asks again.
  */
 export async function rememberProjectSkills(projectPath: string): Promise<string | undefined> {
-  const configPath = resolveConfigFilePath(projectPath);
+  const relDir = resolveOpenSpecRelDir(projectPath).relDir;
+  const configPath = resolveConfigFilePath(projectPath, relDir);
   if (!configPath) {
-    const file = FileSystemUtils.resolveProjectArtifactPath(projectPath, 'openspec/config.yaml');
+    const file = FileSystemUtils.resolveProjectArtifactPath(projectPath, `${relDir}/config.yaml`);
     await FileSystemUtils.writeFile(file, `schema: spec-driven\n${KEY}: project\n`);
     return file;
   }
@@ -44,7 +46,7 @@ export async function rememberProjectSkills(projectPath: string): Promise<string
  * a config it can't edit safely as it is.
  */
 export async function forgetProjectSkills(projectPath: string): Promise<void> {
-  const configPath = resolveConfigFilePath(projectPath);
+  const configPath = resolveConfigFilePath(projectPath, resolveOpenSpecRelDir(projectPath).relDir);
   if (!configPath) return;
   FileSystemUtils.assertProjectArtifactPath(projectPath, configPath);
   const parsed = parseDocument(await FileSystemUtils.readFile(configPath));

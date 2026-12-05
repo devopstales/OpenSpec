@@ -270,7 +270,8 @@ program
   .option('--copilot-cloud', 'Set up GitHub Copilot cloud coding-agent files without prompting')
   .option('--no-copilot-cloud', 'Skip GitHub Copilot cloud coding-agent files without prompting')
   .option('--scope <scope>', 'Where the skills go: global (this machine, for every project) or project')
-  .action(async (targetPath = '.', options?: { tools?: string; language?: string; force?: boolean; profile?: string; animation?: boolean; copilotCloud?: boolean; scope?: string }) => {
+  .option('--directory <dir>', 'Project-relative directory holding OpenSpec files (default: openspec), e.g. ai/openspec')
+  .action(async (targetPath = '.', options?: { tools?: string; language?: string; force?: boolean; profile?: string; animation?: boolean; copilotCloud?: boolean; scope?: string; directory?: string }) => {
     try {
       // Validate that the path is a valid directory
       const resolvedPath = path.resolve(targetPath);
@@ -300,6 +301,7 @@ program
         animation: options?.animation,
         copilotCloud: options?.copilotCloud,
         scope: options?.scope,
+        directory: options?.directory,
       });
       await initCommand.execute(targetPath);
     } catch (error) {
@@ -483,16 +485,23 @@ program
       if (options?.specs && (options.archived || options.all)) {
         throw new Error('--archived and --all can only be used when listing changes.');
       }
-      const [{ resolveRootForCommand, toRootOutput }, { ListCommand }] = await Promise.all([
+      const [
+        { resolveRootForCommand, toRootOutput },
+        { ListCommand },
+        { resolveOpenSpecRelDir },
+      ] = await Promise.all([
         import('../core/root-selection.js'),
         import('../core/list.js'),
+        import('../core/project-dir.js'),
       ]);
+      const cwd = process.cwd();
+      const relDir = resolveOpenSpecRelDir(cwd).relDir;
       const root = await resolveRootForCommand(options ?? {}, {
         json: options?.json,
         failurePayload: options?.specs ? { specs: [], root: null } : { changes: [], root: null },
         // Preserve the cwd fallback for pre-config.yaml projects. The resolver
         // still lets a registered/default store take precedence over it.
-        allowImplicitRoot: existsSync(path.join(process.cwd(), 'openspec', 'project.md')),
+        allowImplicitRoot: existsSync(path.join(cwd, relDir, 'project.md')),
       });
       if (!root) {
         return;
@@ -505,6 +514,7 @@ program
         json: options?.json,
         archived: options?.archived,
         all: options?.all,
+        relDir: root.relDir,
         ...(options?.json ? { root: toRootOutput(root) } : {}),
       });
     } catch (error) {
@@ -536,7 +546,7 @@ program
         return;
       }
       const viewCommand = new ViewCommand();
-      await viewCommand.execute(root.path);
+      await viewCommand.execute(root.path, root.relDir);
     } catch (error) {
       await failWithError(error);
       process.exit(1);

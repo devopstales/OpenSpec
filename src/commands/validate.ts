@@ -123,7 +123,7 @@ export class ValidateCommand {
 
     // Every other command ignores an unreadable or unparseable config with a
     // warning, so validate is where CI has to catch it (#1892).
-    const configError = readConfigParseError(root.path);
+    const configError = readConfigParseError(root.path, root.relDir);
     if (configError) {
       const unreadable = configError.kind === 'read';
       const message = unreadable
@@ -220,7 +220,7 @@ export class ValidateCommand {
     if (choice === 'specs') return this.runBulkValidation(root, { changes: false, specs: true }, opts);
 
     // one
-    const [changes, specs] = await Promise.all([this.listChangeIds(root), getSpecIds(root.path)]);
+    const [changes, specs] = await Promise.all([this.listChangeIds(root), getSpecIds(root.path, root.relDir)]);
     const items: { name: string; value: { type: ItemType; id: string } }[] = [];
     items.push(...changes.map(id => ({ name: `change/${id}`, value: { type: 'change' as const, id } })));
     items.push(...specs.map(id => ({ name: `spec/${id}`, value: { type: 'spec' as const, id } })));
@@ -243,7 +243,7 @@ export class ValidateCommand {
   }
 
   private async validateDirectItem(root: ResolvedOpenSpecRoot, itemName: string, opts: { typeOverride?: ItemType; strict: boolean; json: boolean }): Promise<void> {
-    const [changes, specs] = await Promise.all([this.listChangeIds(root), getSpecIds(root.path)]);
+    const [changes, specs] = await Promise.all([this.listChangeIds(root), getSpecIds(root.path, root.relDir)]);
     const isChange = changes.includes(itemName);
     const isSpec = specs.includes(itemName);
 
@@ -364,6 +364,7 @@ export class ValidateCommand {
       const report = await validator.validateChangeDeltaSpecs(changeDir, {
         mainSpecsDir: root.specsDir,
         projectRoot: root.path,
+        relDir: root.relDir,
       });
       const durationMs = Date.now() - start;
       this.printReport('change', id, report, durationMs, opts.json, root);
@@ -415,7 +416,7 @@ export class ValidateCommand {
     // bullets below would point at a directory that is not the change (#1846).
     const nestedIssue = issues.some(i => i.message.includes(NESTED_CHANGE_ISSUE_MARKER));
     if (type === 'change' && nestedIssue) {
-      bullets.push('- Move each nested change directly under openspec/changes/, folding the namespace into its name');
+      bullets.push(`- Move each nested change directly under ${root.relDir}/changes/, folding the namespace into its name`);
       bullets.push('- Only specs may be nested by domain; change directories are always flat');
     } else if (type === 'change' && conflictIssue) {
       bullets.push('- This change declares skip_specs (no spec deltas): delete the files under specs/, or remove skip_specs from .openspec.yaml if requirements do change');
@@ -477,7 +478,7 @@ export class ValidateCommand {
     }
     const [changeIds, specIds] = await Promise.all([
       scope.changes ? this.listChangeIds(root) : Promise.resolve<string[]>([]),
-      scope.specs ? getSpecIds(root.path) : Promise.resolve<string[]>([]),
+      scope.specs ? getSpecIds(root.path, root.relDir) : Promise.resolve<string[]>([]),
     ]);
 
     const DEFAULT_CONCURRENCY = 6;
@@ -503,6 +504,7 @@ export class ValidateCommand {
         const report = await validator.validateChangeDeltaSpecs(changeDir, {
           mainSpecsDir: root.specsDir,
           projectRoot: root.path,
+          relDir: root.relDir,
         });
         const durationMs = Date.now() - start;
         return { id, type: 'change' as const, valid: report.valid, issues: report.issues, durationMs };
