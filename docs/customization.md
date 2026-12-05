@@ -160,6 +160,44 @@ When OpenSpec needs a schema, it checks in this order:
 
 ---
 
+## Custom OpenSpec Directory
+
+By default OpenSpec keeps its project files in `openspec/` at the repository
+root. You can declare any project-relative directory instead — to relocate the
+tree under an existing `ai/` folder (e.g. `ai/openspec/`) or to rename it
+(e.g. `.openspec/`).
+
+OpenSpec resolves the directory in this order (first match wins):
+
+1. **`--directory <rel>`** on `openspec init` — persists the choice by writing
+   the marker file below.
+2. **The `OPENSPEC_DIR` environment variable** — e.g.
+   `export OPENSPEC_DIR=ai/openspec`.
+3. **The marker file** — `openspec.config.yaml` at the project root:
+
+   ```yaml
+   directory: ai/openspec
+   ```
+
+Values must be project-relative paths; both `/` and `\` separators are accepted
+and normalized to `/`. Absolute paths, `.`/`..` segments, drive roots, and
+empty values are rejected with a diagnostic.
+
+Migrating an existing project is manual — move the tree, then declare it:
+
+```bash
+git mv openspec ai/openspec
+openspec init --directory ai/openspec
+```
+
+`openspec init --directory` writes the marker and creates the structure under
+the declared directory; every command (root resolution, validation, skills,
+instructions) then uses it, and generated files reference the declared path.
+Registered stores are unaffected: store roots keep their fixed inner
+`openspec/` layout regardless of these settings.
+
+---
+
 ## Custom Schemas
 
 When project config isn't enough, create your own schema with a completely custom workflow. Custom schemas live in your project's `openspec/schemas/` directory and are version-controlled with your code.
