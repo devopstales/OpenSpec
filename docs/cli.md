@@ -103,6 +103,7 @@ field so OpenSpec never overwrites project-specific guidance.
 | Option | Description |
 |--------|-------------|
 | `--tools <list>` | Configure AI tools non-interactively. Use `all`, `none`, or comma-separated list |
+| `--directory <dir>` | Project-relative directory holding OpenSpec files (default: `openspec`), e.g. `ai/openspec`. See [Custom OpenSpec Directory](customization.md#custom-openspec-directory) |
 | `--language <language>` | Write artifacts in this language when creating a new config |
 | `--force` | Auto-cleanup legacy files without prompting |
 | `--profile <profile>` | Override global profile for this init run (`core` or `custom`) |

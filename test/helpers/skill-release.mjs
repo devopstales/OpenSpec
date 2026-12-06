@@ -7,7 +7,10 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const repo = process.argv[2];
 const { version } = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8'));
-const git = (...args) => execFileSync('git', ['-C', repo, ...args], { stdio: 'pipe' });
+// Isolate from the host's gitconfig: a developer's global core.hooksPath
+// (or commit-msg/signing hooks) must never run inside this fixture repo.
+const git = (...args) =>
+  execFileSync('git', ['-C', repo, '-c', 'core.hooksPath=', ...args], { stdio: 'pipe' });
 
 cpSync(path.join(root, 'skills'), path.join(repo, 'skills'), { recursive: true });
 cpSync(path.join(root, '.gitattributes'), path.join(repo, '.gitattributes'));

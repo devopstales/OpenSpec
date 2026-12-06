@@ -23,6 +23,7 @@ import {
   type PlanningHomeSummary,
 } from '../change-status-policy.js';
 import { readProjectConfig, validateConfigRules, type ProjectConfig } from '../project-config.js';
+import { OPENSPEC_DIR_NAME, resolveOpenSpecRelDir, substituteOpenspecDir } from '../project-dir.js';
 import type { ReferenceIndexEntry } from '../references.js';
 import type { PlanningHome } from '../planning-home.js';
 import type { ChangeMetadata } from '../change-metadata/index.js';
@@ -60,6 +61,8 @@ export interface ChangeContext {
   changeDir: string;
   /** Project root directory */
   projectRoot: string;
+  /** Project-relative OpenSpec directory this context was resolved against */
+  relDir: string;
   /** Resolved planning home for this change */
   planningHome?: PlanningHome;
   /** Parsed change metadata, when present */
@@ -79,6 +82,12 @@ export interface LoadChangeContextOptions {
   planningHome?: PlanningHome;
   /** Pre-read project config; suppresses schema resolution's fallback config read. */
   projectConfig?: ProjectConfig | null;
+  /**
+   * Project-relative OpenSpec directory. Root-aware callers pass the resolved
+   * root's relDir so a store root's fixed layout is never re-resolved from the
+   * environment; omitted, it is resolved from `projectRoot`.
+   */
+  relDir?: string;
 }
 
 /**
@@ -218,9 +227,10 @@ export interface ArtifactPathSummary {
 export function loadTemplate(
   schemaName: string,
   templatePath: string,
-  projectRoot?: string
+  projectRoot?: string,
+  relDir: string = OPENSPEC_DIR_NAME
 ): string {
-  const schemaDir = getSchemaDir(schemaName, projectRoot);
+  const schemaDir = getSchemaDir(schemaName, projectRoot, relDir);
   if (!schemaDir) {
     throw new TemplateLoadError(
       `Schema '${schemaName}' not found`,
@@ -279,11 +289,12 @@ export function loadChangeContext(
   schemaName?: string,
   options: LoadChangeContextOptions = {}
 ): ChangeContext {
+  const relDir = options.relDir ?? resolveOpenSpecRelDir(projectRoot).relDir;
   const changeDir = FileSystemUtils.canonicalizeExistingPath(
-    options.changeDir ?? path.join(projectRoot, 'openspec', 'changes', changeName)
+    options.changeDir ?? path.join(projectRoot, relDir, 'changes', changeName)
   );
 
-  const metadata = readChangeMetadata(changeDir, projectRoot) ?? undefined;
+  const metadata = readChangeMetadata(changeDir, projectRoot, relDir) ?? undefined;
   const unknownMetadataKeys = readUnknownChangeMetadataKeys(changeDir);
   const warnings =
     unknownMetadataKeys.length > 0
@@ -292,9 +303,10 @@ export function loadChangeContext(
   const resolvedSchemaName = resolveSchemaForChange(changeDir, schemaName, projectRoot, {
     metadata: metadata ?? null,
     projectConfig: options.projectConfig,
+    relDir,
   });
 
-  const schema = resolveSchema(resolvedSchemaName, projectRoot);
+  const schema = resolveSchema(resolvedSchemaName, projectRoot, relDir);
   const graph = ArtifactGraph.fromSchema(schema);
   const completed = detectCompleted(graph, changeDir);
 
@@ -319,6 +331,7 @@ export function loadChangeContext(
     changeName,
     changeDir,
     projectRoot,
+    relDir,
     ...(options.planningHome ? { planningHome: options.planningHome } : {}),
     ...(metadata ? { metadata } : {}),
     ...(warnings.length > 0 ? { warnings } : {}),
@@ -358,18 +371,27 @@ export function generateInstructions(
     throw new Error(`Artifact '${artifactId}' not found in schema '${context.schemaName}'`);
   }
 
-  const templateContent = loadTemplate(context.schemaName, artifact.template, context.projectRoot);
   const dependencies = getDependencyInfo(artifact, context.graph, context.completed, context.skippedArtifacts);
   const unlocks = getUnlockedArtifacts(context.graph, artifactId);
 
   // Use projectRoot from context if not explicitly provided
   const effectiveProjectRoot = projectRoot ?? context.projectRoot;
 
+  // Schema instruction text and template bodies are written against the
+  // default `openspec/` layout; a project that declares a different directory
+  // sees its own path references. The default relDir is the identity, so
+  // built-in output stays byte-identical. Covers built-in, project-local, and
+  // user-level schemas through this one seam. The relDir travels on the
+  // context, so a store root's fixed layout is never re-resolved from env.
+  const relDir = context.relDir;
+
+  const templateContent = loadTemplate(context.schemaName, artifact.template, context.projectRoot, relDir);
+
   // Use the pre-read config when provided; otherwise read it here.
   let projectConfig = options.projectConfig ?? null;
   if (options.projectConfig === undefined && effectiveProjectRoot) {
     try {
-      projectConfig = readProjectConfig(effectiveProjectRoot);
+      projectConfig = readProjectConfig(effectiveProjectRoot, relDir);
     } catch {
       // If config read fails, continue without config
     }
@@ -380,7 +402,7 @@ export function generateInstructions(
   // key is only "unknown" when it matches no artifact in ANY available schema.
   if (projectConfig?.rules) {
     const validArtifactIds = new Set(
-      listSchemasWithInfo(effectiveProjectRoot ?? undefined).flatMap((s) => s.artifacts)
+      listSchemasWithInfo(effectiveProjectRoot ?? undefined, relDir).flatMap((s) => s.artifacts)
     );
     const warnings = validateConfigRules(projectConfig.rules, validArtifactIds);
 
@@ -411,7 +433,7 @@ export function generateInstructions(
     resolvedOutputPath: resolveArtifactOutputPath(context.changeDir, artifact.generates),
     existingOutputPaths: resolveArtifactOutputs(context.changeDir, artifact.generates),
     description: artifact.description,
-    instruction: artifact.instruction,
+    instruction: artifact.instruction === undefined ? undefined : substituteOpenspecDir(artifact.instruction, relDir),
     context: configContext,
     rules: configRules,
     ...(options.references !== undefined ? { references: options.references } : {}),
@@ -419,7 +441,7 @@ export function generateInstructions(
     ...(context.skippedArtifacts?.has(artifact.id)
       ? { skipped: true, warning: SKIP_SPECS_INSTRUCTIONS_WARNING }
       : {}),
-    template: templateContent,
+    template: substituteOpenspecDir(templateContent, relDir),
     dependencies,
     unlocks,
   };
@@ -476,7 +498,7 @@ export function formatChangeStatus(
   options: { storeId?: string; implementationRoot?: string } = {}
 ): ChangeStatus {
   // Load schema to get apply phase configuration
-  const schema = resolveSchema(context.schemaName, context.projectRoot);
+  const schema = resolveSchema(context.schemaName, context.projectRoot, context.relDir);
   const applyRequires = schema.apply?.requires ?? schema.artifacts.map(a => a.id);
 
   const artifacts = context.graph.getAllArtifacts();

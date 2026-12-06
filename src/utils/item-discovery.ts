@@ -1,5 +1,6 @@
 import { promises as fs } from 'fs';
 import path from 'path';
+import { OPENSPEC_DIR_NAME } from '../core/project-dir.js';
 import { discoverSpecFiles } from './spec-discovery.js';
 
 /**
@@ -13,8 +14,11 @@ import { discoverSpecFiles } from './spec-discovery.js';
  * `.openspec.yaml`, and a custom schema need not define a proposal artifact at
  * all (#1161).
  */
-export async function getActiveChangeIds(root: string = process.cwd()): Promise<string[]> {
-  const changesPath = path.join(root, 'openspec', 'changes');
+export async function getActiveChangeIds(
+  root: string = process.cwd(),
+  relDir: string = OPENSPEC_DIR_NAME
+): Promise<string[]> {
+  const changesPath = path.join(root, ...relDir.split('/'), 'changes');
   try {
     const entries = await fs.readdir(changesPath, { withFileTypes: true });
     return entries
@@ -26,8 +30,11 @@ export async function getActiveChangeIds(root: string = process.cwd()): Promise<
   }
 }
 
-export async function getSpecIds(root: string = process.cwd()): Promise<string[]> {
-  const specsPath = path.join(root, 'openspec', 'specs');
+export async function getSpecIds(
+  root: string = process.cwd(),
+  relDir: string = OPENSPEC_DIR_NAME
+): Promise<string[]> {
+  const specsPath = path.join(root, ...relDir.split('/'), 'specs');
   const discovered = await discoverSpecFiles(specsPath);
   return discovered.map((spec) => spec.id);
 }
@@ -40,8 +47,11 @@ export async function getSpecIds(root: string = process.cwd()): Promise<string[]
  * archived from a schema without a proposal artifact has no proposal.md, and
  * gating on it hid those entries from shell completion.
  */
-export async function getArchivedChangeIds(root: string = process.cwd()): Promise<string[]> {
-  const archivePath = path.join(root, 'openspec', 'changes', 'archive');
+export async function getArchivedChangeIds(
+  root: string = process.cwd(),
+  relDir: string = OPENSPEC_DIR_NAME
+): Promise<string[]> {
+  const archivePath = path.join(root, ...relDir.split('/'), 'changes', 'archive');
   try {
     const entries = await fs.readdir(archivePath, { withFileTypes: true });
     return entries

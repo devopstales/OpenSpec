@@ -2,7 +2,8 @@ import path from 'path';
 import { AI_TOOLS, resolveToolIdAlias, OPENSPEC_SKILL_NAMES, type AIToolOption } from './config.js';
 import { FileSystemUtils } from '../utils/file-system.js';
 import { DISK_VIEW, type FileView } from './file-view.js';
-import { isReleasedGeneratedContent } from './shared/generated-fingerprint.js';
+import { isReleasedGeneratedContentFor } from './shared/generated-fingerprint.js';
+import { resolveOpenSpecRelDir } from './project-dir.js';
 import { SHARED_SKILLS_ROOT, resolveFormerOwnSkillsDir } from './shared/skill-paths.js';
 
 /**
@@ -61,6 +62,9 @@ function inferPreListTool(projectPath: string, view: FileView): string | undefin
   // Asked for every tool on every check: leave early, before any path
   // check, when there is nothing to read.
   if (!view.exists(path.join(projectPath, SHARED_SKILLS_ROOT, 'skills'))) return undefined;
+  // Skills written under a declared relDir carry `<relDir>/` path references;
+  // the released fingerprint is of the canonical `openspec/` form.
+  const relDir = resolveOpenSpecRelDir(projectPath).relDir;
   let foundGenericReference = false;
   for (const skillName of OPENSPEC_SKILL_NAMES) {
     const skillFile = path.join(projectPath, SHARED_SKILLS_ROOT, 'skills', skillName, 'SKILL.md');
@@ -70,7 +74,7 @@ function inferPreListTool(projectPath: string, view: FileView): string | undefin
       const content = view.read(skillFile);
       // Only a release's own output says which tool wrote the folder; a skill
       // the user wrote (or `npx skills` installed) says nothing.
-      if (!isReleasedGeneratedContent(content)) continue;
+      if (!isReleasedGeneratedContentFor(content, relDir)) continue;
       if (content.includes('$openspec-')) return 'codex';
       if (content.includes('/openspec-')) foundGenericReference = true;
     } catch {

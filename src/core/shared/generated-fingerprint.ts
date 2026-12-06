@@ -1,6 +1,7 @@
 import { createHash } from 'crypto';
 import { RELEASED_GENERATED_FINGERPRINTS } from './released-generated-fingerprints.js';
 import { findMarkerBlock } from '../../utils/file-system.js';
+import { restoreOpenspecDir } from '../project-dir.js';
 
 const GENERATED_VERSION =
   /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-(?:(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
@@ -87,4 +88,20 @@ export function isReleasedGeneratedContent(content: string): boolean {
 export function hasReleasedOpenSpecBlock(content: string): boolean {
   const block = extractOpenSpecBlock(content);
   return block !== undefined && isReleasedGeneratedContent(block);
+}
+
+/**
+ * `isReleasedGeneratedContent` for a project whose generated files were
+ * written under a declared relDir: the on-disk text carries `<relDir>/`
+ * path references, so it is restored to the canonical `openspec/` form
+ * before hashing. The default relDir is the identity.
+ */
+export function isReleasedGeneratedContentFor(content: string, relDir: string): boolean {
+  return RELEASED.has(fingerprintGeneratedContent(restoreOpenspecDir(content, relDir)));
+}
+
+/** `hasReleasedOpenSpecBlock` for a project with a declared relDir. */
+export function hasReleasedOpenSpecBlockFor(content: string, relDir: string): boolean {
+  const block = extractOpenSpecBlock(content);
+  return block !== undefined && isReleasedGeneratedContentFor(block, relDir);
 }

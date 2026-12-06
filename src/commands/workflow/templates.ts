@@ -13,6 +13,7 @@ import {
 } from '../../core/artifact-graph/index.js';
 import { FileSystemUtils } from '../../utils/file-system.js';
 import { validateSchemaExists, DEFAULT_SCHEMA } from './shared.js';
+import { resolveOpenSpecRelDir } from '../../core/project-dir.js';
 
 // -----------------------------------------------------------------------------
 // Types
@@ -42,17 +43,18 @@ export async function templatesCommand(options: TemplatesOptions): Promise<void>
 
   try {
     const projectRoot = process.cwd();
-    const schemaName = validateSchemaExists(options.schema ?? DEFAULT_SCHEMA, projectRoot);
-    const schema = resolveSchema(schemaName, projectRoot);
+    const relDir = resolveOpenSpecRelDir(projectRoot).relDir;
+    const schemaName = validateSchemaExists(options.schema ?? DEFAULT_SCHEMA, projectRoot, relDir);
+    const schema = resolveSchema(schemaName, projectRoot, relDir);
     const graph = ArtifactGraph.fromSchema(schema);
-    const schemaDir = getSchemaDir(schemaName, projectRoot)!;
+    const schemaDir = getSchemaDir(schemaName, projectRoot, relDir)!;
 
     // Determine the source (project, user, or package)
     const {
       getUserSchemasDir,
       getProjectSchemasDir,
     } = await import('../../core/artifact-graph/resolver.js');
-    const projectSchemasDir = getProjectSchemasDir(projectRoot);
+    const projectSchemasDir = getProjectSchemasDir(projectRoot, relDir);
     const userSchemasDir = getUserSchemasDir();
 
     // Determine source by checking if schemaDir is inside each base directory

@@ -2,6 +2,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { getGlobalDataDir } from '../global-config.js';
+import { OPENSPEC_DIR_NAME } from '../project-dir.js';
 import { FileSystemUtils } from '../../utils/file-system.js';
 import { parseSchema, SchemaValidationError } from './schema.js';
 import type { SchemaYaml } from './types.js';
@@ -54,8 +55,11 @@ export function getUserSchemasDir(): string {
  * @param projectRoot - The project root directory
  * @returns The path to the project's schemas directory
  */
-export function getProjectSchemasDir(projectRoot: string): string {
-  return path.join(projectRoot, 'openspec', 'schemas');
+export function getProjectSchemasDir(
+  projectRoot: string,
+  relDir: string = OPENSPEC_DIR_NAME
+): string {
+  return path.join(projectRoot, ...relDir.split('/'), 'schemas');
 }
 
 /**
@@ -146,7 +150,8 @@ function getSchemaCandidateDir(schemasDir: string, name: string): string | null 
  */
 export function getSchemaDir(
   name: string,
-  projectRoot?: string
+  projectRoot?: string,
+  relDir: string = OPENSPEC_DIR_NAME
 ): string | null {
   if (
     name.length === 0 ||
@@ -162,7 +167,7 @@ export function getSchemaDir(
 
   // 1. Check project-local directory (if projectRoot provided)
   if (projectRoot) {
-    const projectDir = getSchemaCandidateDir(getProjectSchemasDir(projectRoot), name);
+    const projectDir = getSchemaCandidateDir(getProjectSchemasDir(projectRoot, relDir), name);
     if (projectDir) {
       return projectDir;
     }
@@ -199,13 +204,17 @@ export function getSchemaDir(
  * @returns The resolved schema object
  * @throws Error if schema is not found in any location
  */
-export function resolveSchema(name: string, projectRoot?: string): SchemaYaml {
+export function resolveSchema(
+  name: string,
+  projectRoot?: string,
+  relDir: string = OPENSPEC_DIR_NAME
+): SchemaYaml {
   // Normalize name (remove .yaml extension if provided)
   const normalizedName = name.replace(/\.ya?ml$/, '');
 
-  const schemaDir = getSchemaDir(normalizedName, projectRoot);
+  const schemaDir = getSchemaDir(normalizedName, projectRoot, relDir);
   if (!schemaDir) {
-    const availableSchemas = listSchemas(projectRoot);
+    const availableSchemas = listSchemas(projectRoot, relDir);
     throw new Error(
       `Schema '${normalizedName}' not found. Available schemas: ${availableSchemas.join(', ')}`
     );
@@ -251,7 +260,7 @@ export function resolveSchema(name: string, projectRoot?: string): SchemaYaml {
  *
  * @param projectRoot - Optional project root directory for project-local schema resolution
  */
-export function listSchemas(projectRoot?: string): string[] {
+export function listSchemas(projectRoot?: string, relDir: string = OPENSPEC_DIR_NAME): string[] {
   const schemas = new Set<string>();
 
   // Add package built-in schemas
@@ -282,7 +291,7 @@ export function listSchemas(projectRoot?: string): string[] {
 
   // Add project-local schemas (if projectRoot provided)
   if (projectRoot) {
-    const projectDir = getProjectSchemasDir(projectRoot);
+    const projectDir = getProjectSchemasDir(projectRoot, relDir);
     if (fs.existsSync(projectDir)) {
       for (const entry of fs.readdirSync(projectDir, { withFileTypes: true })) {
         if (isSchemaDir(projectDir, entry)) {
@@ -314,13 +323,16 @@ export interface SchemaInfo {
  *
  * @param projectRoot - Optional project root directory for project-local schema resolution
  */
-export function listSchemasWithInfo(projectRoot?: string): SchemaInfo[] {
+export function listSchemasWithInfo(
+  projectRoot?: string,
+  relDir: string = OPENSPEC_DIR_NAME
+): SchemaInfo[] {
   const schemas: SchemaInfo[] = [];
   const seenNames = new Set<string>();
 
   // Add project-local schemas first (highest priority, if projectRoot provided)
   if (projectRoot) {
-    const projectDir = getProjectSchemasDir(projectRoot);
+    const projectDir = getProjectSchemasDir(projectRoot, relDir);
     if (fs.existsSync(projectDir)) {
       for (const entry of fs.readdirSync(projectDir, { withFileTypes: true })) {
         if (isSchemaDir(projectDir, entry)) {

@@ -7,6 +7,7 @@ import {
   type ChangeMetadata,
 } from '../core/change-metadata/index.js';
 import { listSchemas, resolveSchema } from '../core/artifact-graph/resolver.js';
+import { OPENSPEC_DIR_NAME } from '../core/project-dir.js';
 import { readProjectConfig, type ProjectConfig } from '../core/project-config.js';
 import { sanitizeInline } from '../core/references.js';
 
@@ -118,9 +119,10 @@ export class ChangeMetadataError extends Error {
  */
 export function validateSchemaName(
   schemaName: string,
-  projectRoot?: string
+  projectRoot?: string,
+  relDir: string = OPENSPEC_DIR_NAME
 ): string {
-  const availableSchemas = listSchemas(projectRoot);
+  const availableSchemas = listSchemas(projectRoot, relDir);
   if (!availableSchemas.includes(schemaName)) {
     throw new Error(
       `Unknown schema '${schemaName}'. Available: ${availableSchemas.join(', ')}`
@@ -145,12 +147,13 @@ export function validateSchemaName(
 export function writeChangeMetadata(
   changeDir: string,
   metadata: ChangeMetadata,
-  projectRoot?: string
+  projectRoot?: string,
+  relDir: string = OPENSPEC_DIR_NAME
 ): void {
   const metaPath = path.join(changeDir, METADATA_FILENAME);
 
   // Validate schema exists
-  validateSchemaName(metadata.schema, projectRoot);
+  validateSchemaName(metadata.schema, projectRoot, relDir);
 
   // Validate with Zod
   const parseResult = ChangeMetadataSchema.safeParse(metadata);
@@ -185,7 +188,8 @@ export function writeChangeMetadata(
  */
 export function readChangeMetadata(
   changeDir: string,
-  projectRoot?: string
+  projectRoot?: string,
+  relDir: string = OPENSPEC_DIR_NAME
 ): ChangeMetadata | null {
   const metaPath = path.join(changeDir, METADATA_FILENAME);
 
@@ -227,7 +231,7 @@ export function readChangeMetadata(
   }
 
   // Validate that the schema exists
-  const availableSchemas = listSchemas(projectRoot);
+  const availableSchemas = listSchemas(projectRoot, relDir);
   if (!availableSchemas.includes(parseResult.data.schema)) {
     throw new ChangeMetadataError(
       `Unknown schema '${parseResult.data.schema}'. Available: ${availableSchemas.join(', ')}`,
@@ -242,6 +246,8 @@ export interface ResolveSchemaForChangeOptions {
   metadata?: ChangeMetadata | null;
   /** Pre-read project config; suppresses the fallback config read when provided. */
   projectConfig?: ProjectConfig | null;
+  /** Project-relative OpenSpec directory; defaults to `openspec`. */
+  relDir?: string;
 }
 
 /**
@@ -263,8 +269,13 @@ export function resolveSchemaForChange(
   projectRootOverride?: string,
   options: ResolveSchemaForChangeOptions = {}
 ): string {
-  // Derive project root from changeDir (changeDir is typically projectRoot/openspec/changes/change-name)
-  const projectRoot = projectRootOverride ?? path.resolve(changeDir, '../../..');
+  const relDir = options.relDir ?? OPENSPEC_DIR_NAME;
+  // Derive project root from changeDir (changeDir is typically
+  // <root>/<relDir>/changes/<change-name>: one level up is changes/, then the
+  // relDir segments, then the project root).
+  const projectRoot =
+    projectRootOverride ??
+    path.resolve(changeDir, ...Array.from({ length: relDir.split('/').length + 2 }, () => '..'));
 
   // 1. Explicit override wins
   if (explicitSchema) {
@@ -272,7 +283,9 @@ export function resolveSchemaForChange(
   }
 
   const metadata =
-    options.metadata !== undefined ? options.metadata : readChangeMetadata(changeDir, projectRoot);
+    options.metadata !== undefined
+      ? options.metadata
+      : readChangeMetadata(changeDir, projectRoot, relDir);
   if (metadata?.schema) {
     return metadata.schema;
   }
@@ -284,7 +297,7 @@ export function resolveSchemaForChange(
     }
   } else {
     try {
-      const config = readProjectConfig(projectRoot);
+      const config = readProjectConfig(projectRoot, relDir);
       if (config?.schema) {
         return config.schema;
       }
@@ -327,8 +340,11 @@ export type SkipSpecsMarker = MetadataMarker;
  * Missing metadata means "not declared"; a marker that cannot be honored
  * yields invalidReason so callers can say why.
  */
-export function readSkipSpecsMarker(changeDir: string): MetadataMarker {
-  return readBooleanMarker(changeDir, 'skip_specs');
+export function readSkipSpecsMarker(
+  changeDir: string,
+  relDir: string = OPENSPEC_DIR_NAME
+): MetadataMarker {
+  return readBooleanMarker(changeDir, 'skip_specs', relDir);
 }
 
 /**
@@ -341,8 +357,11 @@ export function readSkipSpecsMarker(changeDir: string): MetadataMarker {
  * (#1302). Declared rather than inferred because the delete is recoverable only
  * from git, so it is the author's call.
  */
-export function readRetireCapabilitiesMarker(changeDir: string): MetadataMarker {
-  return readBooleanMarker(changeDir, 'retire_capabilities');
+export function readRetireCapabilitiesMarker(
+  changeDir: string,
+  relDir: string = OPENSPEC_DIR_NAME
+): MetadataMarker {
+  return readBooleanMarker(changeDir, 'retire_capabilities', relDir);
 }
 
 /**
@@ -365,7 +384,8 @@ function unhonorable(reason: string): MetadataMarker {
 
 function readBooleanMarker(
   changeDir: string,
-  key: 'skip_specs' | 'retire_capabilities'
+  key: 'skip_specs' | 'retire_capabilities',
+  relDir: string = OPENSPEC_DIR_NAME
 ): MetadataMarker {
   let raw: string;
   try {
@@ -406,11 +426,14 @@ function readBooleanMarker(
     // resolveSchema alone would normalize and accept); resolveSchema then
     // proves the schema actually parses. Any failure fails closed.
     try {
-      const projectRoot = path.resolve(changeDir, '../../..');
-      if (!listSchemas(projectRoot).includes(result.data.schema)) {
+      const projectRoot = path.resolve(
+        changeDir,
+        ...Array.from({ length: relDir.split('/').length + 2 }, () => '..')
+      );
+      if (!listSchemas(projectRoot, relDir).includes(result.data.schema)) {
         return unhonorable(`schema: unknown schema '${result.data.schema}'`);
       }
-      resolveSchema(result.data.schema, projectRoot);
+      resolveSchema(result.data.schema, projectRoot, relDir);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       return unhonorable(message);

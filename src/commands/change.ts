@@ -9,6 +9,7 @@ import { Change, Delta } from '../core/schemas/index.js';
 import type { RootOutput } from '../core/root-selection.js';
 import { isInteractive } from '../utils/interactive.js';
 import { getActiveChangeIds } from '../utils/item-discovery.js';
+import { resolveOpenSpecRelDir } from '../core/project-dir.js';
 import {
   describeNestedChange,
   findNestedChangesIn,
@@ -65,22 +66,29 @@ type DeltaWithDiff = Delta & { diff?: string; warning?: string };
 export class ChangeCommand {
   private converter: JsonConverter;
   private rootPath?: string;
+  private relDirValue?: string;
 
   // rootPath is set only by root-aware callers (top-level `show`); the
-  // deprecated noun-form commands stay cwd-based.
-  constructor(rootPath?: string) {
+  // deprecated noun-form commands stay cwd-based. Root-aware callers pass the
+  // root's declared relDir; cwd-based callers resolve it from the cwd.
+  constructor(rootPath?: string, relDir?: string) {
     this.converter = new JsonConverter();
     this.rootPath = rootPath;
+    this.relDirValue = relDir;
+  }
+
+  private get relDir(): string {
+    return this.relDirValue ?? resolveOpenSpecRelDir(this.rootPath ?? process.cwd()).relDir;
   }
 
   private getChangesPath(): string {
-    return path.join(this.rootPath ?? process.cwd(), 'openspec', 'changes');
+    return path.join(this.rootPath ?? process.cwd(), this.relDir, 'changes');
   }
 
   // Main specs resolve against the same root as changes, so `--diff` reads the
   // selected store's specs rather than whatever sits under the cwd.
   private getSpecsPath(): string {
-    return path.join(this.rootPath ?? process.cwd(), 'openspec', 'specs');
+    return path.join(this.rootPath ?? process.cwd(), this.relDir, 'specs');
   }
 
   /**
@@ -97,7 +105,7 @@ export class ChangeCommand {
     if (!changeName) {
       const canPrompt = isInteractive(options);
       // Offer exactly the changes `show <name>` can resolve.
-      const changes = await getActiveChangeIds(this.rootPath ?? process.cwd());
+      const changes = await getActiveChangeIds(this.rootPath ?? process.cwd(), this.relDir);
       if (canPrompt && changes.length > 0) {
         const { select } = await import('@inquirer/prompts');
         const selected = await select({
@@ -283,7 +291,7 @@ export class ChangeCommand {
           // missing main spec is an authoring error, not a new capability.
           // Rendering it as all-additions would hide what archive will reject.
           entry.warning =
-            `No main spec at openspec/specs/${capability}/spec.md, ` +
+            `No main spec at ${this.relDir}/specs/${capability}/spec.md, ` +
             `so MODIFIED requirement "${block.name}" has nothing to diff against`;
         }
 
@@ -423,12 +431,12 @@ export class ChangeCommand {
    * - JSON: array of { id, title, deltaCount, taskStatus }, sorted by id
    */
   async list(options?: { json?: boolean; long?: boolean }): Promise<void> {
-    const changesPath = path.join(process.cwd(), 'openspec', 'changes');
+    const changesPath = path.join(process.cwd(), this.relDir, 'changes');
     
     // Same directory-based resolution as `openspec list`, the command this
     // deprecated alias points users at. Every output path below already
     // tolerates a change whose proposal.md is missing or unreadable.
-    const changes = await getActiveChangeIds();
+    const changes = await getActiveChangeIds(process.cwd(), this.relDir);
 
     if (options?.json) {
       const changeDetails = await Promise.all(
@@ -440,7 +448,7 @@ export class ChangeCommand {
           // this deprecated noun-form list cannot re-fork the resolution
           // (#1202). Tasks are independent of the proposal: a change can carry
           // tasks before, or without, a proposal.md.
-          const taskStatus = await getTaskProgressForChange(changesPath, changeName, process.cwd());
+          const taskStatus = await getTaskProgressForChange(changesPath, changeName, process.cwd(), this.relDir);
 
           // No proposal yet is an ordinary state (scaffolded change, or a
           // schema with no proposal artifact), so name the change rather than
@@ -486,7 +494,7 @@ export class ChangeCommand {
       for (const changeName of sorted) {
         const changeDir = path.join(changesPath, changeName);
         const proposalPath = path.join(changeDir, 'proposal.md');
-        const { total, completed } = await getTaskProgressForChange(changesPath, changeName, process.cwd());
+        const { total, completed } = await getTaskProgressForChange(changesPath, changeName, process.cwd(), this.relDir);
         const taskStatusText = total > 0 ? ` [tasks ${completed}/${total}]` : '';
         if (await isDefinitelyMissing(proposalPath)) {
           console.log(`${changeName}: (no proposal.md yet)${taskStatusText}`);
@@ -508,11 +516,11 @@ export class ChangeCommand {
   }
 
   async validate(changeName?: string, options?: { strict?: boolean; json?: boolean; noInteractive?: boolean }): Promise<void> {
-    const changesPath = path.join(process.cwd(), 'openspec', 'changes');
+    const changesPath = path.join(process.cwd(), this.relDir, 'changes');
     
     if (!changeName) {
       const canPrompt = isInteractive(options);
-      const changes = await getActiveChangeIds();
+      const changes = await getActiveChangeIds(process.cwd(), this.relDir);
       if (canPrompt && changes.length > 0) {
         const { select } = await import('@inquirer/prompts');
         const selected = await select({
@@ -545,9 +553,11 @@ export class ChangeCommand {
     const validator = new Validator(options?.strict || false);
     const report = await validator.validateChangeDeltaSpecs(changeDir, {
       // Derived from changesPath so the main specs come from the same root the
-      // change itself was resolved against.
+      // change itself was resolved against. The project root is the cwd this
+      // cwd-based command resolves against, not a fixed-depth derivation.
       mainSpecsDir: path.join(path.dirname(changesPath), 'specs'),
-      projectRoot: path.dirname(path.dirname(changesPath)),
+      projectRoot: process.cwd(),
+      relDir: this.relDir,
     });
     
     if (options?.json) {

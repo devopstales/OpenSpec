@@ -7,10 +7,12 @@ import { FileSystemUtils } from './file-system.js';
  * The project a specs root belongs to, or null when it cannot be named.
  *
  * Every specs root OpenSpec reads is addressed through the project's
- * `openspec` directory - `<project>/openspec/specs` for main specs and
- * `<project>/openspec/changes/<change>/specs` (or `.../changes/archive/...`)
- * for a change's deltas - so the project is the parent of that `openspec`
- * directory.
+ * OpenSpec directory - `<project>/<relDir>/specs` for main specs and
+ * `<project>/<relDir>/changes/<change>/specs` (or `.../changes/archive/...`)
+ * for a change's deltas - so the project is the parent of that directory.
+ * `relDir` may be multi-segment (`ai/openspec`); walking upward from the
+ * specs root, its segments appear in reverse order directly above the
+ * `specs`/`changes` level.
  *
  * The directory below the match has to be `specs` or `changes`, which is what
  * makes this a planning root rather than a directory that merely shares the
@@ -18,7 +20,9 @@ import { FileSystemUtils } from './file-system.js';
  * its boundary. A specs root reached some other way (a store given by path)
  * has no project to name, and containment stays at the specs root.
  */
-function findProjectRoot(specsRoot: string): string | null {
+function findProjectRoot(specsRoot: string, relDir: string = OPENSPEC_DIR_NAME): string | null {
+  const relSegments = relDir.split('/');
+  const lastSegment = relSegments[relSegments.length - 1];
   let current = path.resolve(specsRoot);
   let below: string | null = null;
   while (true) {
@@ -26,11 +30,25 @@ function findProjectRoot(specsRoot: string): string | null {
     if (parent === current) {
       return null;
     }
-    if (
-      path.basename(current) === OPENSPEC_DIR_NAME &&
-      (below === 'specs' || below === 'changes')
-    ) {
-      return parent;
+    if (below === 'specs' || below === 'changes') {
+      // `current` sits directly above the specs/changes level: the only
+      // candidate for the OpenSpec directory's last segment.
+      if (path.basename(current) === lastSegment) {
+        let level = current;
+        let complete = true;
+        for (let k = relSegments.length - 2; k >= 0; k--) {
+          level = path.dirname(level);
+          if (path.basename(level) !== relSegments[k]) {
+            complete = false;
+            break;
+          }
+        }
+        if (complete) {
+          // `level` is the first segment; the project is its parent.
+          return path.dirname(level);
+        }
+        // A partial match is a decoy, not a refusal: keep walking upward.
+      }
     }
     below = path.basename(current);
     current = parent;
@@ -62,9 +80,10 @@ function isLexicallyWithin(allowedDirectory: string, targetPath: string): boolea
 function assertLinkedSpecFileInProject(
   root: string,
   specFile: string,
-  outsideError: unknown
+  outsideError: unknown,
+  relDir: string = OPENSPEC_DIR_NAME
 ): void {
-  const projectRoot = findProjectRoot(root);
+  const projectRoot = findProjectRoot(root, relDir);
   if (projectRoot === null) {
     throw outsideError;
   }
@@ -97,11 +116,15 @@ function assertLinkedSpecFileInProject(
  * writing it, and a capability directory swapped for a link since the path was
  * resolved has to be refused rather than trusted afresh.
  */
-export function assertSpecFileWithin(root: string, specFile: string): void {
+export function assertSpecFileWithin(
+  root: string,
+  specFile: string,
+  relDir: string = OPENSPEC_DIR_NAME
+): void {
   try {
     FileSystemUtils.assertPathWithin(root, specFile);
   } catch (error) {
-    assertLinkedSpecFileInProject(root, specFile, error);
+    assertLinkedSpecFileInProject(root, specFile, error, relDir);
   }
 }
 
@@ -110,7 +133,11 @@ export function assertSpecFileWithin(root: string, specFile: string): void {
  * directory itself may deliberately be a link into another repository and is
  * then the file's own trust root.
  */
-export function assertDiscoveredSpecFile(specsRoot: string, specFile: string): void {
+export function assertDiscoveredSpecFile(
+  specsRoot: string,
+  specFile: string,
+  relDir: string = OPENSPEC_DIR_NAME
+): void {
   const capabilityDir = path.dirname(path.resolve(specFile));
   try {
     FileSystemUtils.assertPathWithin(specsRoot, specFile);
@@ -127,6 +154,6 @@ export function assertDiscoveredSpecFile(specsRoot: string, specFile: string): v
         // Not a file of its own capability either; the link rule decides.
       }
     }
-    assertLinkedSpecFileInProject(specsRoot, specFile, error);
+    assertLinkedSpecFileInProject(specsRoot, specFile, error, relDir);
   }
 }

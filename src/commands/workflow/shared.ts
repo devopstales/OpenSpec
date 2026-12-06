@@ -13,6 +13,7 @@ import {
 } from '../../utils/nested-change.js';
 import * as fs from 'fs';
 import { getSchemaDir, listSchemas } from '../../core/artifact-graph/index.js';
+import { OPENSPEC_DIR_NAME } from '../../core/project-dir.js';
 import type { ReferenceIndexEntry } from '../../core/references.js';
 import type { OperationLifecycleFields } from '../../core/lifecycle.js';
 import { isRootSelectionError } from '../../core/root-selection.js';
@@ -160,9 +161,10 @@ export function getStatusIndicator(status: 'done' | 'skipped' | 'ready' | 'block
  */
 export async function getAvailableChanges(
   projectRoot: string,
-  changesDir = path.join(projectRoot, 'openspec', 'changes')
+  changesDir?: string,
+  relDir: string = OPENSPEC_DIR_NAME
 ): Promise<string[]> {
-  const changesPath = changesDir;
+  const changesPath = changesDir ?? path.join(projectRoot, ...relDir.split('/'), 'changes');
   try {
     const entries = await fs.promises.readdir(changesPath, { withFileTypes: true });
     return entries
@@ -209,15 +211,17 @@ function validateChangeLookupName(changeName: string): string | undefined {
 export async function validateChangeExists(
   changeName: string | undefined,
   projectRoot: string,
-  changesDir = path.join(projectRoot, 'openspec', 'changes'),
-  hints: { newChangeHint?: string } = {}
+  changesDir?: string,
+  hints: { newChangeHint?: string } = {},
+  relDir: string = OPENSPEC_DIR_NAME
 ): Promise<string> {
   // Hints must stay pasteable: callers with a selected store pass a
   // store-carrying hint so following it lands in the same root.
   const newChangeHint = hints.newChangeHint ?? 'openspec new change <name>';
+  const resolvedChangesDir = changesDir ?? path.join(projectRoot, ...relDir.split('/'), 'changes');
 
   if (!changeName) {
-    const available = await getAvailableChanges(projectRoot, changesDir);
+    const available = await getAvailableChanges(projectRoot, resolvedChangesDir, relDir);
     if (available.length === 0) {
       throw new Error(`No changes found. Create one with: ${newChangeHint}`);
     }
@@ -233,11 +237,11 @@ export async function validateChangeExists(
   }
 
   // Check directory existence directly
-  const changePath = path.join(changesDir, changeName);
+  const changePath = path.join(resolvedChangesDir, changeName);
   const exists = fs.existsSync(changePath) && fs.statSync(changePath).isDirectory();
 
   if (!exists) {
-    const available = await getAvailableChanges(projectRoot, changesDir);
+    const available = await getAvailableChanges(projectRoot, resolvedChangesDir, relDir);
     if (available.length === 0) {
       throw new Error(
         `Change '${changeName}' not found. No changes exist. Create one with: ${newChangeHint}`
@@ -251,9 +255,12 @@ export async function validateChangeExists(
   // The directory exists but is a namespace folder wrapping nested change
   // directories. Every artifact lookup below it would report "not started" for
   // work that is in fact there, so say what is actually wrong instead (#1846).
-  const nested = await findNestedChangesIn(changesDir, changeName);
+  const nested = await findNestedChangesIn(resolvedChangesDir, changeName, {
+    projectRoot,
+    relDir,
+  });
   if (nested) {
-    throw new Error(describeNestedChange(nested));
+    throw new Error(describeNestedChange(nested, relDir));
   }
 
   return changeName;
@@ -265,10 +272,14 @@ export async function validateChangeExists(
  * @param schemaName - The schema name to validate
  * @param projectRoot - Optional project root for project-local schema resolution
  */
-export function validateSchemaExists(schemaName: string, projectRoot?: string): string {
-  const schemaDir = getSchemaDir(schemaName, projectRoot);
+export function validateSchemaExists(
+  schemaName: string,
+  projectRoot?: string,
+  relDir: string = OPENSPEC_DIR_NAME
+): string {
+  const schemaDir = getSchemaDir(schemaName, projectRoot, relDir);
   if (!schemaDir) {
-    const availableSchemas = listSchemas(projectRoot);
+    const availableSchemas = listSchemas(projectRoot, relDir);
     throw new Error(
       `Schema '${schemaName}' not found. Available schemas:\n  ${availableSchemas.join('\n  ')}`
     );

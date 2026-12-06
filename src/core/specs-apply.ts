@@ -32,6 +32,7 @@ import {
 } from './validation/constants.js';
 import { discoverSpecFiles } from '../utils/spec-discovery.js';
 import { FileSystemUtils } from '../utils/file-system.js';
+import { OPENSPEC_DIR_NAME } from './project-dir.js';
 import { assertSpecFileWithin } from '../utils/spec-path-containment.js';
 import { matchLineEnding } from '../utils/line-endings.js';
 
@@ -64,7 +65,8 @@ function isLexicallyWithin(allowedDirectory: string, targetPath: string): boolea
 function resolveTrustedSpecPath(
   specsRoot: string,
   specPath: string,
-  projectRoot?: string
+  projectRoot?: string,
+  relDir: string = OPENSPEC_DIR_NAME
 ): {
   root: string;
   file: string;
@@ -75,7 +77,7 @@ function resolveTrustedSpecPath(
 
   try {
     // Preserve spec.md links that remain inside the overall specs tree.
-    assertSpecFileWithin(specsRoot, specPath);
+    assertSpecFileWithin(specsRoot, specPath, relDir);
     const root = FileSystemUtils.canonicalizeExistingPath(specsRoot);
     return {
       root,
@@ -100,16 +102,20 @@ function resolveTrustedSpecPath(
       );
     }
     const file = path.join(root, path.basename(specPath));
-    assertSpecFileWithin(root, file);
+    assertSpecFileWithin(root, file, relDir);
     return { root, file };
   }
 }
 
-function assertTrustedSpecPath(root: string, specPath: string): void {
+function assertTrustedSpecPath(
+  root: string,
+  specPath: string,
+  relDir: string = OPENSPEC_DIR_NAME
+): void {
   if (FileSystemUtils.canonicalizeExistingPath(root) !== path.resolve(root)) {
     throw new Error(`Path is outside the allowed directory: ${specPath}`);
   }
-  assertSpecFileWithin(root, specPath);
+  assertSpecFileWithin(root, specPath, relDir);
 }
 
 // -----------------------------------------------------------------------------
@@ -119,7 +125,11 @@ function assertTrustedSpecPath(root: string, specPath: string): void {
 /**
  * Find all delta spec files that need to be applied from a change.
  */
-export async function findSpecUpdates(changeDir: string, mainSpecsDir: string): Promise<SpecUpdate[]> {
+export async function findSpecUpdates(
+  changeDir: string,
+  mainSpecsDir: string,
+  relDir: string = OPENSPEC_DIR_NAME
+): Promise<SpecUpdate[]> {
   const updates: SpecUpdate[] = [];
   const changeSpecsDir = path.join(changeDir, 'specs');
 
@@ -130,14 +140,15 @@ export async function findSpecUpdates(changeDir: string, mainSpecsDir: string): 
 
   for (const { id, specFile } of discovered) {
     const targetFile = path.join(mainSpecsDir, ...id.split('/'), 'spec.md');
-    const source = resolveTrustedSpecPath(changeSpecsDir, specFile);
-    // Main specs always live at `<project root>/openspec/specs`, so the
-    // project root is the grandparent - a linked capability directory may not
-    // leave it.
+    const source = resolveTrustedSpecPath(changeSpecsDir, specFile, undefined, relDir);
+    // Main specs always live at `<project root>/<relDir>/specs`, so the
+    // project root sits relDir segments plus `specs` above - a linked
+    // capability directory may not leave it.
     const target = resolveTrustedSpecPath(
       mainSpecsDir,
       targetFile,
-      path.dirname(path.dirname(mainSpecsDir))
+      path.resolve(mainSpecsDir, ...Array.from({ length: relDir.split('/').length + 1 }, () => '..')),
+      relDir
     );
 
     // Check if target exists
@@ -173,7 +184,7 @@ export async function findSpecUpdates(changeDir: string, mainSpecsDir: string): 
 export async function buildUpdatedSpec(
   update: SpecUpdate,
   changeName: string,
-  options: { silent?: boolean } = {}
+  options: { silent?: boolean; relDir?: string } = {}
 ): Promise<{
   rebuilt: string;
   counts: { added: number; modified: number; removed: number; renamed: number };
@@ -223,7 +234,8 @@ export async function buildUpdatedSpec(
     }
   };
   // Read change spec content (delta-format expected)
-  assertTrustedSpecPath(update.sourceRoot, update.source);
+  const specRelDir = options.relDir ?? OPENSPEC_DIR_NAME;
+  assertTrustedSpecPath(update.sourceRoot, update.source, specRelDir);
   const changeContent = await fs.readFile(update.source, 'utf-8');
 
   // Parse deltas from the change spec file
@@ -385,7 +397,7 @@ export async function buildUpdatedSpec(
   const deltaPurpose = extractPurposeSection(changeContent);
   let targetContent: string;
   let isNewSpec = false;
-  assertTrustedSpecPath(update.targetRoot, update.target);
+  assertTrustedSpecPath(update.targetRoot, update.target, specRelDir);
   try {
     targetContent = await fs.readFile(update.target, 'utf-8');
     // A delta Purpose only seeds a spec that does not exist yet. Say so rather
@@ -1109,6 +1121,7 @@ export async function retireSpec(
     beforeMutate?: () => Promise<void>;
     verifyDisplaced?: (displacedPath: string) => Promise<void>;
     deferDelete?: boolean;
+    relDir?: string;
   } = {}
 ): Promise<{ retired: boolean; resolvedPath?: string; displacedPath?: string }> {
   if (options.deferDelete && options.verifyDisplaced === undefined) {
@@ -1197,7 +1210,8 @@ export async function retireSpec(
     await pruneEmptyDirs(path.dirname(update.target), mainSpecsDir);
   }
 
-  const nominal = options.displayPath ?? `openspec/specs/${update.id}/spec.md`;
+  const nominal =
+    options.displayPath ?? `${options.relDir ?? OPENSPEC_DIR_NAME}/specs/${update.id}/spec.md`;
   if (!options.silent) {
     console.log(`Retiring ${nominal}: all requirements removed.`);
   }
@@ -1292,9 +1306,11 @@ export async function writeUpdatedSpec(
     silent?: boolean;
     displayPath?: string;
     beforeMutate?: () => Promise<void>;
+    relDir?: string;
   } = {}
 ): Promise<void> {
-  assertTrustedSpecPath(update.targetRoot, update.target);
+  const relDir = options.relDir ?? OPENSPEC_DIR_NAME;
+  assertTrustedSpecPath(update.targetRoot, update.target, relDir);
   // Pin what the assertion just checked. A capability's spec.md may be a link
   // to the file the project keeps elsewhere, so the write follows a link by
   // design - and resolving it once, here, is what keeps that from becoming a
@@ -1326,7 +1342,7 @@ export async function writeUpdatedSpec(
   // target still resolves to the very file that was verified: pinning a
   // pathname is not enough on its own, because the pinned path can itself be
   // replaced by a link to somewhere else.
-  assertTrustedSpecPath(update.targetRoot, update.target);
+  assertTrustedSpecPath(update.targetRoot, update.target, relDir);
   if (FileSystemUtils.canonicalizeExistingPath(update.target) !== verifiedTarget) {
     throw new Error(
       `Spec target for '${update.id}' changed before it could be written: ${update.target}`
@@ -1339,7 +1355,9 @@ export async function writeUpdatedSpec(
   if (options.silent) return;
 
   const specName = update.id;
-  console.log(`Applying changes to ${options.displayPath ?? `openspec/specs/${specName}/spec.md`}:`);
+  console.log(
+    `Applying changes to ${options.displayPath ?? `${relDir}/specs/${specName}/spec.md`}:`
+  );
   if (counts.added) console.log(`  + ${counts.added} added`);
   if (counts.modified) console.log(`  ~ ${counts.modified} modified`);
   if (counts.removed) console.log(`  - ${counts.removed} removed`);

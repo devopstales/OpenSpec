@@ -92,7 +92,7 @@ async function loadRootConfigContext(root: ResolvedOpenSpecRoot): Promise<{
   references: ReferenceIndexEntry[] | undefined;
 }> {
   // readProjectConfig never throws: missing/unparseable configs are null.
-  const projectConfig = readProjectConfig(root.path);
+  const projectConfig = readProjectConfig(root.path, root.relDir);
 
   // One registry read serves every relationship consumer in this
   // output so it never carries a torn snapshot.
@@ -141,7 +141,7 @@ export async function instructionsCommand(
 
     // Validate schema if explicitly provided
     if (options.schema) {
-      validateSchemaExists(options.schema, projectRoot);
+      validateSchemaExists(options.schema, projectRoot, root.relDir);
     }
 
     const { projectConfig, references } = await loadRootConfigContext(root);
@@ -151,6 +151,7 @@ export async function instructionsCommand(
       changeDir: getChangeDir(planningHome, changeName),
       planningHome,
       projectConfig,
+      relDir: root.relDir,
     });
 
     if (!artifactId) {
@@ -529,6 +530,8 @@ export interface GenerateApplyInstructionsOptions {
   planningHome?: PlanningHome;
   references?: ReferenceIndexEntry[];
   projectConfig?: ProjectConfig | null;
+  /** Resolved root's relDir; root-aware callers pass it so store roots keep their fixed layout. */
+  relDir?: string;
 }
 
 /**
@@ -550,11 +553,12 @@ export async function generateApplyInstructions(
     changeDir: getChangeDir(planningHome, changeName),
     planningHome,
     projectConfig: options.projectConfig,
+    relDir: options.relDir,
   });
   const changeDir = context.changeDir;
 
   // Get the full schema to access the apply phase configuration
-  const schema = resolveSchema(context.schemaName, projectRoot);
+  const schema = resolveSchema(context.schemaName, projectRoot, context.relDir);
   const applyConfig = schema.apply;
 
   // Determine required artifacts and tracking file from schema
@@ -743,7 +747,7 @@ export async function applyInstructionsCommand(options: ApplyInstructionsOptions
 
     // Validate schema if explicitly provided
     if (options.schema) {
-      validateSchemaExists(options.schema, projectRoot);
+      validateSchemaExists(options.schema, projectRoot, root.relDir);
     }
 
     // One parsed config snapshot supplies schema fallback, references, context,
@@ -754,6 +758,7 @@ export async function applyInstructionsCommand(options: ApplyInstructionsOptions
         planningHome,
         references,
         projectConfig,
+        relDir: root.relDir,
       })),
       ...loadOperationLifecycle(root, 'apply'),
     };
@@ -882,7 +887,7 @@ export async function archiveInstructionsCommand(
       root.changesDir,
       { newChangeHint: withStoreFlag(root, 'openspec new change <name>') }
     );
-    const projectConfig = readProjectConfig(root.path);
+    const projectConfig = readProjectConfig(root.path, root.relDir);
     const instructions: ArchiveInstructions = {
       ...generateArchiveInstructions(changeName, projectConfig),
       ...loadOperationLifecycle(root, 'archive'),
@@ -928,7 +933,7 @@ export async function createInstructionsCommand(
   }
 
   // Create has no operation guidance; it shares only the project context.
-  const context = readProjectConfig(root.path)?.context;
+  const context = readProjectConfig(root.path, root.relDir)?.context;
   const instructions: CreateInstructions = {
     ...(context !== undefined && context.trim().length > 0 ? { context } : {}),
     ...loadOperationLifecycle(root, 'create'),

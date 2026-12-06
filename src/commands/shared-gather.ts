@@ -29,9 +29,9 @@ export async function gatherRelationshipData(
 ): Promise<RelationshipData> {
   const registrySnapshot = await readRegistrySnapshot();
 
-  const projectConfig = readProjectConfig(root.path);
+  const projectConfig = readProjectConfig(root.path, root.relDir);
   const storeConfigPath =
-    resolveConfigFilePath(root.path) ?? path.join(root.path, 'openspec', 'config.yaml');
+    resolveConfigFilePath(root.path, root.relDir) ?? path.join(root.path, root.relDir, 'config.yaml');
 
   const referenceEntries = await assembleReferenceIndex({
     references: projectConfig?.references ?? [],

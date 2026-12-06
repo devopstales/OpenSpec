@@ -8,8 +8,15 @@ import { isInteractive } from '../utils/interactive.js';
 import { getSpecIds } from '../utils/item-discovery.js';
 import { discoverSpecFiles } from '../utils/spec-discovery.js';
 import { assertDiscoveredSpecFile } from '../utils/spec-path-containment.js';
+import { resolveOpenSpecRelDir } from '../core/project-dir.js';
 
-const SPECS_DIR = 'openspec/specs';
+/**
+ * cwd-based specs directory: `<relDir>/specs` with forward slashes, matching
+ * the historical relative display form on every platform.
+ */
+function resolvedSpecsDir(): string {
+  return `${resolveOpenSpecRelDir(process.cwd()).relDir}/specs`;
+}
 
 function assertSpecPath(specsDir: string, specPath: string): void {
   const relativePath = path.relative(path.resolve(specsDir), path.resolve(specPath));
@@ -86,18 +93,23 @@ function printSpecTextRaw(specsDir: string, specPath: string): void {
 export class SpecCommand {
   private specsDir: string;
   private rootPath?: string;
+  private relDirValue: string;
 
   // rootPath is set only by root-aware callers (top-level `show`); the
-  // deprecated noun-form commands stay cwd-based.
-  constructor(rootPath?: string) {
+  // deprecated noun-form commands stay cwd-based. Root-aware callers pass the
+  // root's declared relDir; cwd-based callers resolve it from the cwd.
+  constructor(rootPath?: string, relDir?: string) {
     this.rootPath = rootPath;
-    this.specsDir = rootPath ? join(rootPath, 'openspec', 'specs') : SPECS_DIR;
+    this.relDirValue = relDir ?? resolveOpenSpecRelDir(rootPath ?? process.cwd()).relDir;
+    this.specsDir = rootPath
+      ? join(rootPath, ...this.relDirValue.split('/'), 'specs')
+      : resolvedSpecsDir();
   }
 
   async show(specId?: string, options: ShowOptions = {}): Promise<void> {
     if (!specId) {
       const canPrompt = isInteractive(options);
-      const specIds = await getSpecIds(this.rootPath ?? process.cwd());
+      const specIds = await getSpecIds(this.rootPath ?? process.cwd(), this.relDirValue);
       if (canPrompt && specIds.length > 0) {
         const { select } = await import('@inquirer/prompts');
         specId = await select({
@@ -113,8 +125,8 @@ export class SpecCommand {
     assertSpecPath(this.specsDir, specPath);
     if (!existsSync(specPath)) {
       // Root-aware callers get the absolute path; the cwd-based noun form
-      // keeps its historical forward-slash relative message on all platforms.
-      const displayPath = this.rootPath ? specPath : `openspec/specs/${specId}/spec.md`;
+      // keeps a forward-slash relative message on all platforms.
+      const displayPath = this.rootPath ? specPath : `${this.specsDir}/${specId}/spec.md`;
       throw new Error(`Spec '${specId}' not found at ${displayPath}`);
     }
 
@@ -155,17 +167,18 @@ export async function specShowCommand(
 
 export async function specListCommand(options: { json?: boolean; long?: boolean }): Promise<void> {
   try {
-    if (!existsSync(SPECS_DIR)) {
+    const specsDir = resolvedSpecsDir();
+    if (!existsSync(specsDir)) {
       console.log('No items found');
       return;
     }
 
-    const discovered = await discoverSpecFiles(SPECS_DIR);
+    const discovered = await discoverSpecFiles(specsDir);
     const specs = discovered
       .map(({ id, specFile }) => {
         try {
-          assertSpecPath(SPECS_DIR, specFile);
-          const spec = parseSpecFromFile(SPECS_DIR, specFile, id);
+          assertSpecPath(specsDir, specFile);
+          const spec = parseSpecFromFile(specsDir, specFile, id);
 
           return {
             id,
@@ -208,9 +221,10 @@ export async function specValidateCommand(
   options: { strict?: boolean; json?: boolean; noInteractive?: boolean }
 ): Promise<void> {
   try {
+    const relDir = resolveOpenSpecRelDir(process.cwd()).relDir;
     if (!specId) {
       const canPrompt = isInteractive(options);
-      const specIds = await getSpecIds();
+      const specIds = await getSpecIds(process.cwd(), relDir);
       if (canPrompt && specIds.length > 0) {
         const { select } = await import('@inquirer/prompts');
         specId = await select({
@@ -222,15 +236,16 @@ export async function specValidateCommand(
       }
     }
 
-    const specPath = join(SPECS_DIR, specId, 'spec.md');
-    assertSpecPath(SPECS_DIR, specPath);
+    const specsDir = `${relDir}/specs`;
+    const specPath = join(specsDir, specId, 'spec.md');
+    assertSpecPath(specsDir, specPath);
     
     if (!existsSync(specPath)) {
-      throw new Error(`Spec '${specId}' not found at openspec/specs/${specId}/spec.md`);
+      throw new Error(`Spec '${specId}' not found at ${specsDir}/${specId}/spec.md`);
     }
 
     const validator = new Validator(options.strict);
-    assertSpecPath(SPECS_DIR, specPath);
+    assertSpecPath(specsDir, specPath);
     const report = await validator.validateSpec(specPath);
 
     if (options.json) {

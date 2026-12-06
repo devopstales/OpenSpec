@@ -15,6 +15,7 @@ import { isMap, isScalar, isSeq, parseDocument } from 'yaml';
 
 import { isKebabId } from './id.js';
 import { resolveConfigFilePath, topLevelLifecyclePairs } from './project-config.js';
+import { resolveOpenSpecRelDir } from './project-dir.js';
 import {
   findDeclaringProjectRoot,
   isStoreSelectedRoot,
@@ -102,7 +103,7 @@ export function lifecycleHookProblem(hook: string): string | null {
  * A file without `lifecycle:` (or no file at all) is unconfigured.
  */
 export function readLifecycleConfig(projectRoot: string): LifecycleConfigRead {
-  const filePath = resolveConfigFilePath(projectRoot);
+  const filePath = resolveConfigFilePath(projectRoot, resolveOpenSpecRelDir(projectRoot).relDir);
   if (filePath === null) {
     return { status: 'unconfigured' };
   }
@@ -185,7 +186,7 @@ export function readLifecycleConfigForRoot(
 ): LifecycleConfigRead {
   if (isStoreSelectedRoot(root)) {
     const pointerRepo = findDeclaringProjectRoot(root.storeId, startPath);
-    const filePath = pointerRepo ? resolveConfigFilePath(pointerRepo) : null;
+    const filePath = pointerRepo ? resolveConfigFilePath(pointerRepo, resolveOpenSpecRelDir(pointerRepo).relDir) : null;
     if (filePath && hasLifecycleKey(filePath)) {
       return {
         status: 'invalid',

@@ -19,7 +19,7 @@ import {
   statSync,
   writeFileSync,
 } from 'fs';
-import { OPENSPEC_DIR_NAME } from './config.js';
+import { openSpecDirPath, resolveOpenSpecRelDir } from './project-dir.js';
 import { getGlobalDataDir } from './global-config.js';
 
 export const KNOWN_PROJECTS_FILE_NAME = 'projects.json';
@@ -39,10 +39,12 @@ function canonical(projectPath: string): string {
   }
 }
 
-/** Whether a folder holds `openspec/`, is gone, or can't be told right now (an unmounted drive, say). */
+/** Whether a folder holds the project's OpenSpec directory, is gone, or can't be told right now (an unmounted drive, say). */
 function projectState(projectPath: string): 'project' | 'gone' | 'unknown' {
   try {
-    return statSync(path.join(projectPath, OPENSPEC_DIR_NAME)).isDirectory() ? 'project' : 'gone';
+    // Best-effort list: a declaration problem falls back to the default name.
+    const relDir = resolveOpenSpecRelDir(projectPath).relDir;
+    return statSync(openSpecDirPath(projectPath, relDir)).isDirectory() ? 'project' : 'gone';
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
     return code === 'ENOENT' || code === 'ENOTDIR' ? 'gone' : 'unknown';

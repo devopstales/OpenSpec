@@ -1438,7 +1438,7 @@ export class ArchiveCommand {
       throw new ArchiveBlockedError(
         'archive_change_is_namespace_folder',
         `Cannot archive '${changeName}': ${describeNestedChange(nested)}`,
-        `Rename openspec/changes/${nested.nested[0]}/ to a flat change directory, then archive it.`
+        `Rename ${root.relDir}/changes/${nested.nested[0]}/ to a flat change directory, then archive it.`
       );
     }
 
@@ -1613,7 +1613,7 @@ export class ArchiveCommand {
     }
 
     // Show progress and check for incomplete tasks
-    const progress = await getTaskProgressForChange(changesDir, changeName, path.resolve(changesDir, '..', '..'));
+    const progress = await getTaskProgressForChange(changesDir, changeName, root.path, root.relDir);
     if (!json) {
       const status = formatTaskStatus(progress);
       console.log(`Task status: ${status}`);
@@ -2379,7 +2379,7 @@ export class ArchiveCommand {
     try {
       const progressList: Array<{ id: string; status: string }> = [];
       for (const id of changeDirs) {
-        const progress = await getTaskProgressForChange(changesDir, id, path.resolve(changesDir, '..', '..'));
+        const progress = await getTaskProgressForChange(changesDir, id, root.path, root.relDir);
         const status = formatTaskStatus(progress);
         progressList.push({ id, status });
       }

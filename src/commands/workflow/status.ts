@@ -112,6 +112,7 @@ export async function statusCommand(options: StatusOptions): Promise<void> {
         loadChangeContext(projectRoot, changeName, options.schema, {
           changeDir: getChangeDir(planningHome, changeName),
           planningHome,
+          relDir: root.relDir,
         }),
         statusOptions
       );
@@ -122,7 +123,7 @@ export async function statusCommand(options: StatusOptions): Promise<void> {
       // Validate before the no-changes early return so a bogus --schema
       // fails the same way whether or not any change exists yet.
       if (options.all && options.schema) {
-        validateSchemaExists(options.schema, projectRoot);
+        validateSchemaExists(options.schema, projectRoot, root.relDir);
       }
 
       const available = await getAvailableChanges(projectRoot, root.changesDir);
@@ -223,7 +224,7 @@ export async function statusCommand(options: StatusOptions): Promise<void> {
 
     // Validate schema if explicitly provided
     if (options.schema) {
-      validateSchemaExists(options.schema, projectRoot);
+      validateSchemaExists(options.schema, projectRoot, root.relDir);
     }
 
     // loadChangeContext will auto-detect schema from metadata if not provided

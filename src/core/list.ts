@@ -4,6 +4,7 @@ import { getTaskProgressForChange, formatTaskStatus } from '../utils/task-progre
 import { readFileSync, type Dirent } from 'fs';
 import { MarkdownParser } from './parsers/markdown-parser.js';
 import type { RootOutput } from './root-selection.js';
+import { OPENSPEC_DIR_NAME } from './project-dir.js';
 import { discoverSpecFiles } from '../utils/spec-discovery.js';
 import {
   describeNestedChange,
@@ -27,6 +28,8 @@ interface ListOptions {
   root?: RootOutput;
   archived?: boolean;
   all?: boolean;
+  /** Project-relative OpenSpec directory; defaults to `openspec`. */
+  relDir?: string;
 }
 
 function isMissingPathError(error: unknown): boolean {
@@ -125,14 +128,14 @@ function formatRelativeTime(date: Date): string {
 
 export class ListCommand {
   async execute(targetPath: string = '.', mode: 'changes' | 'specs' = 'changes', options: ListOptions = {}): Promise<void> {
-    const { sort = 'recent', json = false, root, archived = false, all = false } = options;
+    const { sort = 'recent', json = false, root, archived = false, all = false, relDir = OPENSPEC_DIR_NAME } = options;
 
     if (mode === 'specs' && (archived || all)) {
       throw new Error('--archived and --all can only be used when listing changes.');
     }
 
     if (mode === 'changes') {
-      const changesDir = path.join(targetPath, 'openspec', 'changes');
+      const changesDir = path.join(targetPath, relDir, 'changes');
       const archiveDir = path.join(changesDir, 'archive');
       const includeArchived = archived || all;
 
@@ -172,7 +175,7 @@ export class ListCommand {
       );
 
       for (const changeDir of changeDirs) {
-        const progress = await getTaskProgressForChange(changeDir.parent, changeDir.name, targetPath);
+        const progress = await getTaskProgressForChange(changeDir.parent, changeDir.name, targetPath, relDir);
         const changePath = path.join(changeDir.parent, changeDir.name);
         const lastModified = await getLastModified(changePath, changeDir.archived);
         changes.push({
@@ -248,7 +251,7 @@ export class ListCommand {
     }
 
     // specs mode
-    const specsDir = path.join(targetPath, 'openspec', 'specs');
+    const specsDir = path.join(targetPath, relDir, 'specs');
     try {
       await fs.access(specsDir);
     } catch {

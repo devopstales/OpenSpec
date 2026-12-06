@@ -63,6 +63,7 @@ describe('validate findings reports', () => {
     directory = await fs.mkdtemp(path.join(os.tmpdir(), 'openspec-findings-'));
     root = {
       path: directory,
+      relDir: 'openspec',
       changesDir: path.join(directory, 'openspec', 'changes'),
       specsDir: path.join(directory, 'openspec', 'specs'),
       archiveDir: path.join(directory, 'openspec', 'changes', 'archive'),

@@ -4,6 +4,7 @@ import { getSupportedAgents } from 'skills';
 import { installerAgent, OPENSPEC_SKILL_NAMES, type AIToolOption } from '../config.js';
 import { FileSystemUtils } from '../../utils/file-system.js';
 import { normalizeGeneratedFile } from './generated-fingerprint.js';
+import { resolveOpenSpecRelDir } from '../project-dir.js';
 import type { FileView } from '../file-view.js';
 import type { UpdateFileOps } from '../update-plan.js';
 import { pruneEmptyParents } from '../released-output-sweep.js';
@@ -74,7 +75,10 @@ export async function installSharedSkills(input: SharedSkillInstallInput): Promi
   const shared = resolveSharedSkillsDir(projectPath);
   FileSystemUtils.assertPathWithin(projectPath, shared);
   const workflows = [...new Set(tools.flatMap(tool => [...input.workflowsFor(tool.value)]))];
-  const files = expectedSkillFiles(input.version, workflows);
+  // The project's declared directory rewrites generated path references;
+  // best-effort: an unreadable declaration falls back to the default.
+  const relDir = resolveOpenSpecRelDir(projectPath).relDir;
+  const files = expectedSkillFiles(input.version, workflows, relDir);
   const contents = new Map([...files].map(([name, skill]) => [name, skill.get('SKILL.md')!]));
   const agents = new Set(['universal']);
   const targets = new Map<string, string>([[shared, 'openspec']]);

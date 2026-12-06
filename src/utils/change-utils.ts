@@ -4,6 +4,7 @@ import { FileSystemUtils } from './file-system.js';
 import { writeChangeMetadata, validateSchemaName } from './change-metadata.js';
 import { formatLocalDate } from './date.js';
 import { readProjectConfig } from '../core/project-config.js';
+import { OPENSPEC_DIR_NAME, openSpecDirPath } from '../core/project-dir.js';
 import { isKebabId } from '../core/id.js';
 import { resolveSchema } from '../core/artifact-graph/resolver.js';
 import { isNodeErrorCode } from '../core/file-state.js';
@@ -22,6 +23,8 @@ export interface CreateChangeOptions {
   defaultSchema?: string;
   /** Directory that should contain the change directories */
   changesDir?: string;
+  /** Project-relative OpenSpec directory; defaults to `openspec` */
+  relDir?: string;
   /** Additional metadata to persist in the change's .openspec.yaml */
   metadata?: Partial<Pick<ChangeMetadata, 'goal' | 'affected_areas' | 'initiative'>>;
 }
@@ -142,6 +145,7 @@ export async function createChange(
   }
 
   const defaultSchema = options.defaultSchema ?? DEFAULT_SCHEMA;
+  const relDir = options.relDir ?? OPENSPEC_DIR_NAME;
 
   // Determine schema: explicit option → project config → supplied default
   let schemaName: string;
@@ -150,7 +154,7 @@ export async function createChange(
   } else {
     // Try to read from project config
     try {
-      const config = readProjectConfig(projectRoot);
+      const config = readProjectConfig(projectRoot, relDir);
       schemaName = config?.schema ?? defaultSchema;
     } catch {
       // If config read fails, use default
@@ -159,9 +163,9 @@ export async function createChange(
   }
 
   // Validate the resolved schema
-  validateSchemaName(schemaName, projectRoot);
+  validateSchemaName(schemaName, projectRoot, relDir);
 
-  const schema = resolveSchema(schemaName, projectRoot);
+  const schema = resolveSchema(schemaName, projectRoot, relDir);
   const skipsSpecs = !schema.artifacts.some(artifact =>
     isSpecsArtifactPath(artifact.generates)
   );
@@ -172,7 +176,7 @@ export async function createChange(
   // specs/ and changes/archive/ exist, and write a config only when
   // none exists. The config records the PROJECT default schema, never
   // a one-change --schema override.
-  const openspecDir = path.join(projectRoot, 'openspec');
+  const openspecDir = openSpecDirPath(projectRoot, relDir);
   const changesDir = options.changesDir ?? path.join(openspecDir, 'changes');
   const changeDir = path.join(changesDir, name);
   await FileSystemUtils.createDirectory(changesDir);
@@ -202,7 +206,7 @@ export async function createChange(
     created: formatLocalDate(),
     ...(skipsSpecs ? { skip_specs: true } : {}),
     ...options.metadata,
-  }, projectRoot);
+  }, projectRoot, relDir);
 
   return { schema: schemaName, changeDir };
 }

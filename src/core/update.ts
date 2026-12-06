@@ -12,6 +12,7 @@ import { createRequire } from 'module';
 import { FileSystemUtils } from '../utils/file-system.js';
 import { getSkillReferenceTransformer, transformToSkillReferences } from '../utils/command-references.js';
 import { AI_TOOLS, OPENSPEC_DIR_NAME } from './config.js';
+import { openSpecDirPath, resolveOpenSpecRelDir } from './project-dir.js';
 import {
   getToolSkillStatus,
   getToolVersionStatus,
@@ -214,8 +215,9 @@ export class UpdateCommand {
 
     // With the global skills installed, update works from anywhere; a project is optional.
     // The home folder holds the global skills, so it is never updated as a project of its own.
+    const relDir = resolveOpenSpecRelDir(resolvedProjectPath).relDir;
     const hasProject =
-      (await FileSystemUtils.directoryExists(path.join(resolvedProjectPath, OPENSPEC_DIR_NAME))) &&
+      (await FileSystemUtils.directoryExists(openSpecDirPath(resolvedProjectPath, relDir))) &&
       !(this.hasGlobalSkills && isHomeFolder(resolvedProjectPath));
     const hasProjectSkills = hasProject && projectHasOwnSkills(resolvedProjectPath);
     // Update refreshes the project's own skills or the global ones, never both.
@@ -378,7 +380,8 @@ export class UpdateCommand {
 
   private async updateProject(projectPath: string): Promise<void> {
     const resolvedProjectPath = path.resolve(projectPath);
-    const openspecPath = path.join(resolvedProjectPath, OPENSPEC_DIR_NAME);
+    const relDir = resolveOpenSpecRelDir(resolvedProjectPath).relDir;
+    const openspecPath = openSpecDirPath(resolvedProjectPath, relDir);
     this.legacyCleanupSkipped = false;
 
     if (this.dryRun) {
@@ -388,7 +391,11 @@ export class UpdateCommand {
 
     // 1. Check openspec directory exists
     if (!await FileSystemUtils.directoryExists(openspecPath)) {
-      throw new Error(`No OpenSpec directory found. Run 'openspec init' first.`);
+      throw new Error(
+        relDir === OPENSPEC_DIR_NAME
+          ? `No OpenSpec directory found. Run 'openspec init' first.`
+          : `No OpenSpec directory found at ${relDir}. Run 'openspec init' first.`
+      );
     }
 
     // 2. Migrate OpenSpec-managed skills left in renamed tool directories
@@ -939,6 +946,7 @@ export class UpdateCommand {
     toolIds: string[],
     workflowsForTool: (toolId: string) => readonly (typeof SKILL_WORKFLOWS)[number][]
   ): string[] {
+    const relDir = resolveOpenSpecRelDir(projectPath).relDir;
     return toolIds.filter((toolId) => {
       const tool = AI_TOOLS.find((t) => t.value === toolId);
       if (!tool || !toolSupportsSkills(tool)) return false;
@@ -950,7 +958,7 @@ export class UpdateCommand {
       const dirs = [resolveToolSkillsDir(projectPath, tool)];
       const own = resolveSkillLinkDir(projectPath, tool);
       if (own) dirs.push(own);
-      const skills = expectedSkillFiles(OPENSPEC_VERSION, workflowsForTool(toolId));
+      const skills = expectedSkillFiles(OPENSPEC_VERSION, workflowsForTool(toolId), relDir);
       return dirs.some(dir => [...skills].some(([name, files]) => {
         if (!this.view.exists(path.join(dir, name, 'SKILL.md'))) return false;
         return [...files].some(([file, generated]) => {

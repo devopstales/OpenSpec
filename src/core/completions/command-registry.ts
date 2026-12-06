@@ -14,6 +14,11 @@ export const COMMAND_REGISTRY: CommandDefinition[] = [
         takesValue: true,
       },
       {
+        name: 'directory',
+        description: 'Project-relative directory holding OpenSpec files (default: openspec)',
+        takesValue: true,
+      },
+      {
         name: 'language',
         description: 'Write new OpenSpec artifacts in this language',
         takesValue: true,
